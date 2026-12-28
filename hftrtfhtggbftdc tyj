@@ -1,6 +1,8 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH dessin-prefixe] Forme « Dessin » : « Préfixe des commandes » au choix (« / » par défaut, Personnalisé, Aucun), valable pour toutes ses commandes. Non testé en jeu.
+-- [PATCH pendu-grille] Toys Aura > Pendu : lettres, chiffres et potence refaits en grille (un toy par case, rien d'empilé) ; les toys en trop vont au plot. Remplace « tous les toys servent ». Non testé en jeu.
 -- [PATCH morph-retrait] Morph : sous-onglets « S0me0ne » et « Construction » supprimés avec tout leur code. Les anciens patchs qui en parlent sont périmés. Non testé en jeu.
 -- [PATCH morph-range] Morph rangé : Voiture / Cube / S0me0ne / Construction regroupés en blocs à onglets, réglages de physique remplacés par « Style de conduite », noclip des roues et détails des bras automatiques. Non testé en jeu.
 -- [PATCH plot-clair] Morph > « Toys du plot » (Sphère / Cube / Voiture) refait : onglets « Mon plot » et « Réserve », noms en français. Non testé en jeu.
@@ -95168,192 +95170,156 @@ pcall(function()
         end
 
         -- [PATCH toy-pendu] écrans du Pendu. o = { word, found, open, errors, top, missed, over } ou { title }
-        -- [PATCH toy-pendu-plein] un toy par unité le long des traits (pas de trou) ; lettres plus grandes s'il y a
-        -- beaucoup de toys, puis le surplus les épaissit : tous les toys servent
+        -- [PATCH pendu-grille] lettres et chiffres en « pixels » : un toy par case, tous droits, rien d'empilé.
+        -- Les toys en trop ne servent plus à épaissir : ils partent au plot (voir H.StoreSpot).
+        do
+        local FONT = {   -- 5 lignes, de haut en bas ; « # » = un toy
+            A = ".##./#..#/####/#..#/#..#", B = "###./#..#/###./#..#/###.", C = ".###/#.../#.../#.../.###", D = "###./#..#/#..#/#..#/###.",
+            E = "####/#.../###./#.../####", F = "####/#.../###./#.../#...", G = ".###/#.../#.##/#..#/.###", H = "#..#/#..#/####/#..#/#..#",
+            I = "###/.#./.#./.#./###", J = "..##/...#/...#/#..#/.##.", K = "#..#/#.#./##../#.#./#..#", L = "#.../#.../#.../#.../####",
+            M = "#...#/##.##/#.#.#/#...#/#...#", N = "#...#/##..#/#.#.#/#..##/#...#", O = ".##./#..#/#..#/#..#/.##.", P = "###./#..#/###./#.../#...",
+            Q = ".##./#..#/#..#/#.#./.#.#", R = "###./#..#/###./#.#./#..#", S = ".###/#.../.##./...#/###.", T = "###/.#./.#./.#./.#.",
+            U = "#..#/#..#/#..#/#..#/.##.", V = "#...#/#...#/#...#/.#.#./..#..", W = "#...#/#...#/#.#.#/##.##/#...#", X = "#...#/.#.#./..#../.#.#./#...#",
+            Y = "#...#/.#.#./..#../..#../..#..", Z = "####/...#/.##./#.../####",
+            ["0"] = "###/#.#/#.#/#.#/###", ["1"] = ".#./##./.#./.#./###", ["2"] = "###/..#/###/#../###", ["3"] = "###/..#/.##/..#/###",
+            ["4"] = "#.#/#.#/###/..#/..#", ["5"] = "###/#../###/..#/###", ["6"] = "###/#../###/#.#/###", ["7"] = "###/..#/.#./.#./.#.",
+            ["8"] = "###/#.#/###/#.#/###", ["9"] = "###/#.#/###/..#/###",
+            ["_"] = ".../.../.../.../###", ["-"] = ".../.../###/.../...", ["/"] = "..#/..#/.#./#../#..", [":"] = "./#/./#/.",
+            ["."] = "./././././#", [","] = "././././#", ["!"] = "#/#/#/./#", ["?"] = "###/..#/.#./.../.#.", ["'"] = "#/#/./././.",
+            ["*"] = ".../#.#/.#./#.#/...", ["="] = ".../###/.../###/...", ["+"] = ".../.#./###/.#./...",
+            ["("] = ".#/#./#./#./.#", [")"] = "#./.#/.#/.#/#.",
+        }
+        FONT["."] = "././././#"
+        local function Cells(ch)   -- pixels (x depuis 0, y de -2 à 2) et largeur - 1
+            local out, width, row = {}, 0, 0
+            for line in (FONT[ch] or FONT["*"]):gmatch("[^/]+") do
+                width = math.max(width, #line - 1)
+                for x = 1, #line do
+                    if line:sub(x, x) == "#" then out[#out + 1] = Vector2.new(x - 1, 2 - row) end
+                end
+                row += 1
+            end
+            return out, width
+        end
+
         function TX.Board(o, n)
-            local function Screen() return { verts = {}, segs = {}, letters = 0, height = 14, dots = true, gap = 1, word = {}, figure = {}, extra = {} } end
-            local function Near(b, p)
-                for _, q in ipairs(b.verts) do
-                    if (q.p - p).Magnitude < 0.7 then return true end
-                end
-                return false
-            end
-            local function Put(b, group, p, dir, letter)
-                if Near(b, p) then return end
-                local q = { p = p, dir = dir, letter = letter }
-                b.verts[#b.verts + 1] = q
-                group[#group + 1] = q
-            end
-            local function Stroke(b, group, pts, letter)   -- points réguliers le long d'un trait, bouts compris
-                local total = 0
-                for k = 2, #pts do total += (pts[k] - pts[k - 1]).Magnitude end
-                if total == 0 then Put(b, group, pts[1], Vector2.new(0, 1), letter) return end
-                local count = math.max(1, math.floor(total + 0.6))
-                local k, before = 2, 0
-                for i = 0, count do
-                    local at = i * total / count
-                    while k < #pts and before + (pts[k] - pts[k - 1]).Magnitude < at do
-                        before += (pts[k] - pts[k - 1]).Magnitude
-                        k += 1
-                    end
-                    local seg = pts[k] - pts[k - 1]
-                    if seg.Magnitude > 0 then
-                        Put(b, group, pts[k - 1]:Lerp(pts[k], math.clamp((at - before) / seg.Magnitude, 0, 1)), seg.Unit, letter)
-                    end
-                end
-            end
-            local function Width(str, size)
-                local width = -2.2
-                for _, ch in ipairs(Chars(str)) do
-                    local g = PATHS[ch] or GLYPHS[ch]
-                    width += g and ((g.hi - g.lo) * size + 2.2) or 2.6
-                end
-                return math.max(width, 0)
-            end
-            local function Glyph(b, group, ch, left, cy, size)
-                local g = PATHS[ch] or GLYPHS[ch]
-                if not g then return end
+            local function Screen() return { verts = {}, segs = {}, letters = 0, height = 14, dots = true, gap = 1 } end
+            local function Put(b, x, y, letter) b.verts[#b.verts + 1] = { p = Vector2.new(x, y), dir = Vector2.new(1, 0), letter = letter } end
+            local function Glyph(b, ch, left, cy)
                 b.letters += 1
-                for _, src in ipairs(g.strokes) do
-                    local pts = {}
-                    for i, p in ipairs(src) do pts[i] = Vector2.new(left + (p.X - g.lo) * size, cy + (p.Y - 2) * size) end
-                    Stroke(b, group, pts, b.letters)
-                end
+                for _, c in ipairs((Cells(ch))) do Put(b, left + c.X, cy + c.Y, b.letters) end
             end
-            local function Text(b, group, str, cx, cy, size)
-                local x = cx - Width(str, size) / 2
-                for _, ch in ipairs(Chars(str)) do
-                    local g = PATHS[ch] or GLYPHS[ch]
-                    if g then
-                        Glyph(b, group, ch, x, cy, size)
-                        x += (g.hi - g.lo) * size + 2.2
+            local function Text(b, str, cx, cy)
+                local chars, width = Chars(str), -2
+                for _, ch in ipairs(chars) do width += ch == " " and 3 or select(2, Cells(ch)) + 2 end
+                local x = cx - math.max(width, 0) / 2
+                for _, ch in ipairs(chars) do
+                    if ch == " " then x += 3
                     else
-                        x += 2.6
+                        Glyph(b, ch, x, cy)
+                        x += select(2, Cells(ch)) + 2
                     end
                 end
-            end
-            -- le surplus double puis triple les traits : le mot d'abord, puis le dessin, puis les chiffres
-            local function Thicken(b)
-                local rest = n - #b.verts
-                for _, shift in ipairs({ 1, -1, 2, -2, 3, -3, 4, -4 }) do
-                    for _, group in ipairs({ b.word, b.figure, b.extra }) do
-                        if rest <= 0 then break end
-                        local order = {}
-                        for i, q in ipairs(group) do order[i] = { q = q, key = (i * 0.618034) % 1 } end
-                        table.sort(order, function(a, c) return a.key < c.key end)   -- réparti, et stable d'une image à l'autre
-                        for _, item in ipairs(order) do
-                            if rest <= 0 then break end
-                            local q = item.q
-                            local p = q.p + Vector2.new(-q.dir.Y, q.dir.X) * shift
-                            if not Near(b, p) then
-                                b.verts[#b.verts + 1] = { p = p, dir = q.dir, letter = q.letter }
-                                rest -= 1
-                            end
-                        end
-                    end
-                end
-                return b
             end
 
-            if o.title then   -- « PENDU » / « FINI » : mêmes lettres épaisses
+            if o.title then   -- « PENDU » / « FINI »
                 local lines = {}
                 for part in (o.title .. "|"):gmatch("([^|]*)|") do lines[#lines + 1] = part end
-                local b
-                for _, size in ipairs({ 2, 1.75, 1.5, 1.25, 1, 0.75 }) do
-                    b = Screen()
-                    for i, line in ipairs(lines) do
-                        Text(b, b.word, line, 0, ((#lines + 1) / 2 - i) * (4 * size + 3), size)
-                    end
-                    if #b.verts <= n then break end
-                end
-                b.height = #lines * 14
-                return { Thicken(b) }, #b.verts
+                local b = Screen()
+                for i, line in ipairs(lines) do Text(b, line, 0, ((#lines + 1) / 2 - i) * 7) end
+                b.height = #lines * 7 + 4
+                return { b }, #b.verts
             end
 
             local letters = Chars(o.word)
-            local function Figure(b, ox)   -- 7,2 de large, de y = -5,5 à 5,5
+            local function Figure(b, left, errors)   -- 9 cases de large, 12 de haut
                 b.letters += 1
-                local letter = b.letters
-                local function Line(ax, ay, bx, by)
-                    Stroke(b, b.figure, { Vector2.new(ox + ax, ay - 5.5), Vector2.new(ox + bx, by - 5.5) }, letter)
-                end
-                Line(0, 0, 4, 0) Line(1, 0, 1, 11) Line(1, 11, 5.5, 11) Line(5.5, 11, 5.5, 9.8)   -- potence
-                if o.errors >= 1 then   -- tête
-                    local head = {}
-                    for i = 0, 14 do
-                        local a = math.pi / 2 + i / 14 * math.pi * 2
-                        head[i + 1] = Vector2.new(ox + 5.5 + math.cos(a) * 1.25, 8.4 + math.sin(a) * 1.25 - 5.5)
+                local function P(x, y) Put(b, left + x, y - 5.5, b.letters) end
+                for x = 0, 4 do P(x, 0) end                 -- socle
+                for y = 1, 11 do P(1, y) end                -- poteau
+                for x = 2, 6 do P(x, 11) end                -- poutre
+                P(6, 10)                                    -- corde
+                if errors >= 1 then                         -- tête
+                    for x = 5, 7 do
+                        for y = 7, 9 do if not (x == 6 and y == 8) then P(x, y) end end
                     end
-                    Stroke(b, b.figure, head, letter)
                 end
-                if o.errors >= 2 then Line(5.5, 7.1, 5.5, 3.8) end
-                if o.errors >= 3 then Line(5.5, 6.4, 3.7, 4.8) end
-                if o.errors >= 4 then Line(5.5, 6.4, 7.3, 4.8) end
-                if o.errors >= 5 then Line(5.5, 3.8, 4.1, 1.1) end
-                if o.errors >= 6 then Line(5.5, 3.8, 6.9, 1.1) end
+                if errors >= 2 then P(6, 6) P(6, 5) P(6, 4) end   -- corps
+                if errors >= 3 then P(5, 5) P(4, 4) end           -- bras
+                if errors >= 4 then P(7, 5) P(8, 4) end
+                if errors >= 5 then P(5, 3) P(4, 2) end           -- jambes
+                if errors >= 6 then P(7, 3) P(8, 2) end
             end
-            local function Word(b, cx, size, all)   -- une case par lettre : la lettre, ou un tiret
-                local pitch = 4 * size + 1.5
-                for i, ch in ipairs(letters) do
-                    local x = cx + (i - (#letters + 1) / 2) * pitch
+            local PITCH = 6   -- une case par lettre : rien ne bouge quand on en trouve une
+            local function Word(b, cx, first, last, all)
+                local count = last - first + 1
+                for i = first, last do
+                    local ch = letters[i]
+                    local x = cx + (i - first + 1 - (count + 1) / 2) * PITCH
                     if ch ~= " " then
-                        if all or o.open or o.found[ch] or not ch:match("^%a$") then Text(b, b.word, ch, x, 0, size)
+                        if all or o.open or o.found[ch] or not ch:match("^%a$") then
+                            Glyph(b, ch, x - select(2, Cells(ch)) / 2, 0)
                         else
                             b.letters += 1
-                            Stroke(b, b.word, { Vector2.new(x - 1.2 * size, -2 * size), Vector2.new(x + 1.2 * size, -2 * size) }, b.letters)
+                            for dx = -1, 1 do Put(b, x + dx, -2, b.letters) end
                         end
                     end
                 end
-                return #letters * pitch
             end
-
-            -- taille des lettres : calculée sur le mot entier, elle ne change pas quand on trouve une lettre
-            local size, need = 1, 0
-            for _, try in ipairs({ 2, 1.75, 1.5, 1.25, 1 }) do
-                local probe = Screen()
-                Figure(probe, -20 - #letters * 8)
-                Word(probe, 0, try, true)
-                size, need = try, #probe.verts
-                if need + 25 <= n then break end   -- 25 toys gardés pour les chiffres
+            local function Probe(first, last)   -- toys nécessaires pour ces lettres une fois trouvées
+                local b = Screen()
+                Word(b, 0, first, last, true)
+                return #b.verts
             end
-            local top = 2 * size + 4
-            local function Extra(b, str, cx, cy)   -- ajouté seulement s'il reste assez de toys
+            local function Extra(b, str, cx, cy)   -- chiffres / lettres ratées : ajoutés seulement entiers
                 if not str or str == "" then return true end
-                local count, letterCount, group = #b.verts, b.letters, #b.extra
-                Text(b, b.extra, str, cx, cy, 1)
+                local count, letterCount = #b.verts, b.letters
+                Text(b, str, cx, cy)
                 if #b.verts <= n then return true end
                 while #b.verts > count do b.verts[#b.verts] = nil end
-                while #b.extra > group do b.extra[#b.extra] = nil end
                 b.letters = letterCount
                 return false
             end
             local function Name()
                 local b = Screen()
-                Text(b, b.word, o.top, 0, 0, 1.5)
-                return Thicken(b)
+                Text(b, o.top, 0, 0)
+                return b
             end
-            local height = 2 * (top + 3)
+
+            local full = Screen()
+            Figure(full, 0, 6)
+            local need = #full.verts + Probe(1, #letters)
             if need <= n then
-                local wide = #letters * (4 * size + 1.5)
-                local left = -(10 + wide) / 2   -- potence à gauche, mot à droite
-                local mid = left + 10 + wide / 2
+                local wide = #letters * PITCH
+                local left = -(12 + wide) / 2   -- potence à gauche, mot à droite
+                local mid = left + 12 + wide / 2
                 local b = Screen()
-                Figure(b, left)
-                Word(b, mid, size)
-                local shown = Extra(b, o.top, mid, top)
-                Extra(b, o.missed, mid, -top)
-                b.height = height
-                Thicken(b)
+                Figure(b, left, o.errors)
+                Word(b, mid, 1, #letters)
+                local shown = Extra(b, o.top, mid, 7)
+                Extra(b, o.missed, mid, -7)
+                b.height = 20
                 if shown or not o.over then return { b }, need end
                 return { b, Name() }, need
             end
-            local figure, word = Screen(), Screen()
-            Figure(figure, -3.6)
-            Word(word, 0, size)
-            figure.height, word.height = height, height
-            local out = { Thicken(figure), Thicken(word) }
-            if o.over then out[3] = Name() end
+            -- pas assez de toys : potence et mot chacun leur tour, le mot coupé entre deux lettres s'il le faut
+            local figure = Screen()
+            Figure(figure, -4, o.errors)
+            local out = { figure }
+            local first = 1
+            while first <= #letters do
+                local last = first
+                while last < #letters and Probe(first, last + 1) <= n do last += 1 end
+                local b = Screen()
+                Word(b, 0, first, last)
+                if #out == 1 then Extra(b, o.top, 0, 7) end
+                out[#out + 1] = b
+                first = last + 1
+            end
+            for _, b in ipairs(out) do b.height = 20 end
+            if o.over then out[#out + 1] = Name() end
             return out, need
+        end
         end
 
         function TX.Step(slots, center, spin, forced, fill, quick, keep)   -- forced : message imposé (« Calcul » / « Memoire »)
@@ -95416,7 +95382,8 @@ pcall(function()
                     local unit = d / (b.gap or smallest)   -- les toys ne se chevauchent pas
                     tbl13.Declutter(points, unit)   -- [PATCH toy-anti-delete]
                     table.sort(points, function(a, c) if a.p.X ~= c.p.X then return a.p.X < c.p.X end return a.p.Y < c.p.Y end)
-                    Cache = { Key = key, Points = points, Unit = unit, Lift = b.height * unit / 2, Letters = b.letters, Born = keep and Cache.Born or now }
+                    Cache = { Key = key, Points = points, Unit = unit, Lift = b.height * unit / 2, Letters = b.letters, Born = keep and Cache.Born or now,
+                        Store = type(fill) == "table" and fill.Store or nil }
                     local need = forced and n or TX.Needed()
                     TX.Info = parts > total and ("Texte : %d toys, affiché en %d parties (%d toys pour tout d'un coup)"):format(n, parts, need)
                         or ("Texte : %d toys%s"):format(n, n < need and (" (%d pour un rendu plus net)"):format(need) or "")
@@ -95427,7 +95394,8 @@ pcall(function()
 
             -- mise en place fluide : chaque toy glisse de sa position vers sa nouvelle place, de gauche à droite
             local active, stale = {}, false
-            for _, e in ipairs(slots) do
+            for index, e in ipairs(slots) do
+                e.SlotN = index   -- place fixe au plot pour les toys en trop
                 local part, welded = PartOf(e.model)
                 if part and not welded and not e.Gone then
                     active[#active + 1] = { e = e, part = part }
@@ -95494,11 +95462,15 @@ pcall(function()
                     e.TLocal = e.TFrom:Lerp(Vector3.new(x, y + Cache.Lift, 0), t * t * (3 - 2 * t))   -- départ et arrivée en douceur
                     local pos, face = TX.Bend(e.TLocal, plane, width)
                     Move(e, part, CFrame.new(plane * pos) * (long and (not Cache.Wait or Cache.Stroke) and Rotation(face, q.dir, e.Axis or axis) or face.Rotation), nil)
-                elseif e.Home then   -- [PATCH toy-text-fix] toy en trop : retourne à sa place de départ
+                elseif e.Home or Cache.Store then   -- [PATCH toy-text-fix] toy en trop : retourne à sa place de départ
                     -- [PATCH text-idle] calcul dans le monde : le repos ne suit plus la forme (hauteur, caméra, marche)
-                    if not e.RPos or now - e.RAt > 0.3 then e.RPos = part.Position end
-                    e.RPos, e.RAt, e.TLocal = e.RPos:Lerp(e.Home.Position, 0.12), now, nil
-                    Move(e, part, CFrame.new(e.RPos) * e.Home.Rotation, nil)
+                    -- [PATCH pendu-grille] Pendu : les toys en trop vont au plot
+                    local goal = Cache.Store and Cache.Store(e) or e.Home
+                    if goal then
+                        if not e.RPos or now - e.RAt > 0.3 then e.RPos = part.Position end
+                        e.RPos, e.RAt, e.TLocal = e.RPos:Lerp(goal.Position, 0.12), now, nil
+                        Move(e, part, CFrame.new(e.RPos) * goal.Rotation, nil)
+                    end
                 end
             end
         end
@@ -95516,8 +95488,15 @@ pcall(function()
 
             function CH.OnMessage(p, text)
                 text = tostring(text or "")
-                if not p or not text:match("%S") or text:sub(1, 1) == "/" then return end
+                if not p or not text:match("%S") then return end
                 local r, now = Data(p), os.clock()
+                if text:sub(1, 1) == "/" then   -- [PATCH dessin-prefixe] « / » : seulement pour le Dessin, jamais écrit en toys
+                    if tbl13.Draw and not (r.Cmd == text and now - r.CmdAt < 0.5) then
+                        r.Cmd, r.CmdAt = text, now
+                        pcall(tbl13.Draw.OnChat, p, text)
+                    end
+                    return
+                end
                 if r.Raw == text and now - r.At < 0.5 then return end
                 r.Raw = text   -- TextChatService + Chatted : une seule fois
                 local over = utf8.len(text) and utf8.offset(text, 201)   -- 200 caractères max, sans couper un accent
@@ -96546,6 +96525,29 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
             end
         end
 
+        -- [PATCH pendu-grille] où ranger un toy en trop : sa place s'il vient de ton plot, sinon une rangée sur ton plot
+        local plotArea, plotAt = nil, -10
+        function H.StoreSpot(e)
+            if os.clock() - plotAt > 2 then
+                plotArea, plotAt = nil, os.clock()
+                local plots = workspace:FindFirstChild("Plots")
+                for _, pl in ipairs(plots and plots:GetChildren() or {}) do
+                    local sign = pl:FindFirstChild("PlotSign")
+                    local owners = sign and sign:FindFirstChild("ThisPlotsOwners")
+                    for _, o in ipairs(owners and owners:GetChildren() or {}) do
+                        if o:IsA("StringValue") and o.Value == LP.Name then
+                            local area = pl:FindFirstChild("PlotArea")
+                            if area and area:IsA("BasePart") then plotArea = area end
+                        end
+                    end
+                end
+            end
+            if not plotArea then return e.Home end
+            if e.Home and (e.Home.Position - plotArea.Position).Magnitude < 40 then return e.Home end
+            local k = (e.SlotN or 1) - 1
+            return CFrame.new(plotArea.Position + Vector3.new((k % 10 - 4.5) * 2.5, 0, (math.floor(k / 10) % 10 - 4.5) * 2.5))
+        end
+
         function H.Step(slots, center, spin)
             local now, n = os.clock(), #slots
             if H.State == "play" and H.Timed then   -- le compteur n'avance que quand la forme est affichée
@@ -96569,7 +96571,7 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
                 if H.TitleKey ~= msg .. "#" .. n then   -- dessiné une seule fois, pas à chaque image
                     H.TitleKey, H.Title = msg .. "#" .. n, TX.Board({ title = msg }, n)[1]
                 end
-                TX.Step(slots, center, spin, "PENDU", { Key = msg, Screen = H.Title, Gap = H.Gap }, false, true)
+                TX.Step(slots, center, spin, "PENDU", { Key = msg, Screen = H.Title, Gap = H.Gap, Store = H.StoreSpot }, false, true)
                 H.Info = H.State == "end" and "Pendu : terminé" or "Pendu : clique sur « Start Game »"
                 return
             end
@@ -96589,7 +96591,7 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
             local id = H.Index .. ":" .. at
             local keep = H.Shown == id
             H.Shown = id
-            TX.Step(slots, center, spin, "PENDU", { Key = key .. "@" .. at, Screen = H.Screens[at], Gap = H.Gap }, false, keep)
+            TX.Step(slots, center, spin, "PENDU", { Key = key .. "@" .. at, Screen = H.Screens[at], Gap = H.Gap, Store = H.StoreSpot }, false, keep)
             H.Info = ("Pendu : %s · %d erreur(s) sur 6 · %d toys%s"):format(count, H.Errors, n, H.Need > n and (" (il en faut %d)"):format(H.Need) or "")
         end
 
@@ -97165,7 +97167,49 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
             return (w:lower():gsub("é", "e"):gsub("É", "e"):gsub("œ", "oe"):gsub("^%p+", ""):gsub("%p+$", ""))
         end
 
+        -- [PATCH dessin-prefixe] ce qu'il faut mettre devant chaque commande
+        D.PrefixMode, D.Custom = "/", "!"
+        function D.Prefix()
+            if D.PrefixMode == "Aucun" then return "" end
+            return D.PrefixMode == "/" and "/" or D.Custom
+        end
+        function D.Cmd(word) return D.Prefix() .. word end
+
+        -- en mode « / » : Roblox peut garder pour lui les messages qui commencent par « / », on déclare donc les commandes au chat
+        local SLASH = { "dessinew", "dessine", "dessiner", "dessin", "finis", "fini", "finit", "finir", "efface", "restaure", "forme", "texte", "effaceur", "blacklist" }
+        local Declared = {}
+        function D.SyncCommands()
+            pcall(function()
+                local TCS = game:GetService("TextChatService")
+                local on = D.Prefix() == "/"
+                for _, w in ipairs(SLASH) do
+                    local c = Declared[w]
+                    if not c and on then
+                        local name = "INVINCIBLE_Dessin_" .. w
+                        local old = TCS:FindFirstChild(name)
+                        if old then old:Destroy() end   -- script relancé
+                        c = Instance.new("TextChatCommand")
+                        c.Name, c.PrimaryAlias = name, "/" .. w
+                        _TrackConn(c.Triggered:Connect(function(_, msg)
+                            pcall(function() tbl13.TextCfg.Chat.OnMessage(LP, msg) end)
+                        end))
+                        c.Parent = TCS
+                        Declared[w] = c
+                    end
+                    if c then c.Enabled = on end
+                end
+            end)
+        end
+
         function D.OnChat(plr, text)
+            local prefix = D.Prefix()
+            if prefix ~= "" then
+                text = (text:gsub("^%s+", ""))
+                if text:sub(1, #prefix):lower() ~= prefix:lower() then return end
+                text = (text:sub(#prefix + 1):gsub("^%s+", ""))
+            elseif text:sub(1, 1) == "/" then
+                return
+            end
             local words = {}
             for w in text:gmatch("%S+") do words[#words + 1] = w end
             local a, b = Key(words[1]), Key(words[2])
@@ -97198,7 +97242,9 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
                 return
             elseif a == "dessin" and b == "aide" then
                 if plr == LP then
-                    Say("efface dessin [last / nombre / all / pseudo] · restaure dessin · forme cercle/carre/triangle/etoile/coeur/maison/fleche [taille] · texte [hauteur] mot · dessin add/remove · effaceur add/remove · blacklist add/remove/list · dessin lock/unlock")
+                    Say(table.concat({ D.Cmd("efface dessin [last / nombre / all / pseudo]"), D.Cmd("restaure dessin"),
+                        D.Cmd("forme cercle/carre/triangle/etoile/coeur/maison/fleche [taille]"), D.Cmd("texte [hauteur] mot"),
+                        D.Cmd("dessin add/remove"), D.Cmd("effaceur add/remove"), D.Cmd("blacklist add/remove/list"), D.Cmd("dessin lock/unlock") }, " · "))
                 end
                 return
             end
@@ -97214,7 +97260,7 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
             elseif a == "texte" and words[2] then
                 local d = D.Drawers[plr]
                 if not d then
-                    if plr == LP then Say("Dessin : écris « dessinew » avant d'écrire un texte.", "Warning") end
+                    if plr == LP then Say("Dessin : écris « " .. D.Cmd("dessinew") .. " » avant d'écrire un texte.", "Warning") end
                     return
                 end
                 local height, first = tonumber(words[2]), 3
@@ -97225,7 +97271,7 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
             elseif a == "forme" and SHAPES[b] then
                 local d = D.Drawers[plr]
                 if not d then
-                    if plr == LP then Say("Dessin : écris « dessinew » avant de poser une forme.", "Warning") end
+                    if plr == LP then Say("Dessin : écris « " .. D.Cmd("dessinew") .. " » avant de poser une forme.", "Warning") end
                     return
                 end
                 local size = tonumber(words[3]) or 8
@@ -97616,7 +97662,7 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
 
             local used2 = 0
             for _ in pairs(drawn) do used2 += 1 end
-            D.Info = #names == 0 and ("Dessin : écris « dessinew » · %d toys"):format(total)
+            D.Info = #names == 0 and ("Dessin : écris « %s » · %d toys"):format(D.Cmd("dessinew"), total)
                 or ("%s · %d/%d toys posés"):format(table.concat(names, ", "), used2, total)
         end
 
@@ -104389,7 +104435,24 @@ elseif mood == "spin" then roll = (now * 2.4) % TAU
         local D, TX = tbl13.Draw, tbl13.TextCfg
         local Blk = Tab:CreateBlock({ Name = "Dessin", Side = "Right" })
         tbl13.ShowWhen(Blk, function() return toysAuraSettings.Shape == "Dessin" end)
-        Blk:CreateButton({ Name = "Dessiner (moi)", Icon = "activity", Tooltip = "Comme écrire « dessinew » dans le chat.",
+        local PrefixDD = Blk:CreateDropdown({ Name = "Préfixe des commandes", Icon = "terminal", Multi = false, Search = false, Flag = "toyaura.draw_prefix_mode", Default = "/",
+            Items = Items({ "/", "Personnalisé", "Aucun" }, "terminal"),
+            Tooltip = "/ = « /dessinew ». Personnalisé = le texte que tu choisis. Aucun = « dessinew » comme avant. Si les autres joueurs ne sont pas détectés avec « / », prends Personnalisé (ex : ! ou .).",
+            Callback = function(v)
+                D.PrefixMode = Pick(v) or "/"
+                D.SyncCommands()
+                if D.RefreshHelp then D.RefreshHelp() end
+            end })
+        Blk:CreateInput({ Name = "Mon préfixe", Icon = "type", Default = "!", Placeholder = "ex : ! . ? ;", LiveUpdate = true, Flag = "toyaura.draw_prefix_text",
+            ShowIf = { Item = PrefixDD, Equals = "Personnalisé" }, Tooltip = "Ce que tu veux mettre devant chaque commande. Vide = !",
+            Callback = function(v)
+                v = (tostring(v or ""):gsub("%s+", ""))
+                D.Custom = v ~= "" and v or "!"
+                D.SyncCommands()
+                if D.RefreshHelp then D.RefreshHelp() end
+            end })
+        D.SyncCommands()
+        Blk:CreateButton({ Name = "Dessiner (moi)", Icon = "activity", Tooltip = "Comme la commande « dessinew » dans le chat.",
             Callback = function()
                 pcall(function() FormsDD:Set("Dessin") end)
                 SelectShape("Dessin")
@@ -104398,7 +104461,7 @@ elseif mood == "spin" then roll = (now * 2.4) % TAU
             end })
         Blk:CreateButton({ Name = "Finis Dessin (tous)", Icon = "rotate-ccw", Tooltip = "Sort tout le monde du mode dessin. Le dessin reste.",
             Callback = function() for plr in pairs(D.Drawers) do D.Leave(plr) end end })
-        Blk:CreateButton({ Name = "Erase Drawing", Icon = "rotate-ccw", Tooltip = "Efface TOUT (« restaure dessin » pour annuler). Dans le chat, « efface dessin » n'efface que ton dessin.",
+        Blk:CreateButton({ Name = "Erase Drawing", Icon = "rotate-ccw", Tooltip = "Efface TOUT (commande « restaure dessin » pour annuler). Dans le chat, « efface dessin » n'efface que ton dessin.",
             Callback = function() D.Erase() end })
         Blk:CreateSlider({ Name = "Max Drawers", Icon = "users", Min = 1, Max = 6, Default = 1, Step = 1, Flag = "toyaura.draw_max",
             Tooltip = "Nombre de joueurs qui peuvent dessiner en même temps. Ils se partagent les toys.",
@@ -104422,9 +104485,9 @@ elseif mood == "spin" then roll = (now * 2.4) % TAU
             Items = Items({ "Camera", "Mouse" }, "map-pin"), Tooltip = "Pour TOI seulement : centre de l'écran ou souris.",
             Callback = function(v) D.MyAim = Pick(v) or "Camera" end })
         Blk:CreateToggle({ Keybind = false, Name = "Chat Start", Icon = "type", Default = true, Flag = "toyaura.draw_cmds",
-            Tooltip = "Les autres joueurs peuvent écrire « dessinew ».", Callback = function(on) D.Commands = on and true or false end })
+            Tooltip = "Les autres joueurs peuvent utiliser la commande « dessinew ».", Callback = function(on) D.Commands = on and true or false end })
         Blk:CreateToggle({ Keybind = false, Name = "Only Added Players", Icon = "users", Default = true, Flag = "toyaura.draw_only",
-            Tooltip = "Seuls toi et les joueurs ajoutés (« dessin add pseudo ») peuvent dessiner.", Callback = function(on) D.OnlyAdded = on and true or false end })
+            Tooltip = "Seuls toi et les joueurs ajoutés (commande « dessin add pseudo ») peuvent dessiner.", Callback = function(on) D.OnlyAdded = on and true or false end })
         local Info = Blk:CreateLabel({ Text = D.Info })
         task.spawn(function()
             while alive() do
@@ -104436,13 +104499,29 @@ elseif mood == "spin" then roll = (now * 2.4) % TAU
     end
 
     do   -- [PATCH dessin-aide] liste des commandes du chat
+        local D = tbl13.Draw
         local Blk = Tab:CreateBlock({ Name = "Commandes Dessin", Side = "Right" })
         tbl13.ShowWhen(Blk, function() return toysAuraSettings.Shape == "Dessin" end)
-        Blk:CreateParagraph({ Title = "Dessiner", Content = "dessinew : entrer en mode dessin\nfinis dessin : sortir du mode dessin" })
-        Blk:CreateParagraph({ Title = "Effacer son dessin", Content = "efface dessin : tout ton dessin\nefface dessin last : ton dernier trait\nefface dessin 2 : tes 2 derniers traits\nrestaure dessin : annule ton dernier effacement" })
-        Blk:CreateParagraph({ Title = "Formes et texte", Content = "forme coeur 8 : pose une forme (8 = taille)\ncercle, carre, triangle, etoile, coeur, maison, fleche\ntexte salut : écrit un mot\ntexte 12 salut : avec la hauteur des lettres" })
-        Blk:CreateParagraph({ Title = "Toi et les effaceurs", Content = "efface dessin pseudo : le dessin d'un joueur\nefface dessin all : tous les dessins" })
-        Blk:CreateParagraph({ Title = "Admin (toi seulement)", Content = "dessin add pseudo / dessin remove pseudo\neffaceur add pseudo / effaceur remove pseudo\nblacklist add pseudo / blacklist remove pseudo\nblacklist list : voir les bloqués\ndessin lock / dessin unlock : pause\ndessin aide : rappel des commandes" })
+        -- [PATCH dessin-prefixe] « @ » = le préfixe choisi
+        local HELP = {
+            { "Dessiner", "@dessinew : entrer en mode dessin\n@finis dessin : sortir du mode dessin" },
+            { "Effacer son dessin", "@efface dessin : tout ton dessin\n@efface dessin last : ton dernier trait\n@efface dessin 2 : tes 2 derniers traits\n@restaure dessin : annule ton dernier effacement" },
+            { "Formes et texte", "@forme coeur 8 : pose une forme (8 = taille)\ncercle, carre, triangle, etoile, coeur, maison, fleche\n@texte salut : écrit un mot\n@texte 12 salut : avec la hauteur des lettres" },
+            { "Toi et les effaceurs", "@efface dessin pseudo : le dessin d'un joueur\n@efface dessin all : tous les dessins" },
+            { "Admin (toi seulement)", "@dessin add pseudo / @dessin remove pseudo\n@effaceur add pseudo / @effaceur remove pseudo\n@blacklist add pseudo / @blacklist remove pseudo\n@blacklist list : voir les bloqués\n@dessin lock / @dessin unlock : pause\n@dessin aide : rappel des commandes" },
+        }
+        local function Fill(text)
+            local prefix = D.Prefix()
+            return (text:gsub("@", function() return prefix end))
+        end
+        local Pars = {}
+        for i, h in ipairs(HELP) do Pars[i] = Blk:CreateParagraph({ Title = h[1], Content = Fill(h[2]) }) end
+        function D.RefreshHelp()
+            for i, h in ipairs(HELP) do
+                pcall(function() Pars[i]:SetText(Fill(h[2])) end)
+            end
+        end
+        D.RefreshHelp()
     end
 
     do   -- [PATCH toy-chrono] bloc « Horloge »
