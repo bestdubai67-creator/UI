@@ -1,6 +1,17 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH araignee-murs] Araignée : pieds et articulations posés SUR les murs (plus dedans), corps qui se cabre à l'approche, regard vers le mur = monter / regard opposé = descendre, reste accrochée à l'arrêt, passage du rebord, « Vitesse sur les murs » (45 %). Non testé en jeu.
+-- [PATCH serpent-methode] Morph > Serpent > « Méthode de virage » : « Par défaut » ou « Caméra (x2) » (suit la caméra 2 fois plus vite) + toggle « Souris libre ». Non testé en jeu.
+-- [PATCH sphere-faces] Morph > Sphère : Boule / Diamant / Étoile avancent en basculant d'une face plate à l'autre (toggle « Rouler sur les faces ») ; même moteur pour le Cube (saut non avalé, arrêt contre les murs). Non testé en jeu.
+-- [PATCH sphere-modeles] Morph > Sphère : « Layout » (Mosaic) remplacé par « Modèle » (Boule avec « Nombre de faces » 4 à 120 / Cube qui avance en basculant / Diamant / Étoile / Gyroscope). Sous-onglet « Cube » supprimé. Non testé en jeu.
+-- [PATCH araignee-demarche] Morph > Araignée : pattes à 3 segments arquées (genoux au-dessus du dos, réglage « Arche des genoux »), démarche en vague alternée calée sur la vitesse, pied posé en avant, patte avant qui tâte à l'arrêt, pattes écartées en saut, abdomen qui suit avec retard. Non testé en jeu.
+-- [PATCH araignee-ecart-pattes] Morph > Araignée > Settings : slider « Écart des toys des pattes » (-4 à 10 studs, 0 = bout à bout). Non testé en jeu.
+-- [PATCH morph-ecart] Morph (les 5) : à partir de 10 toys, écart mini de 2 studs par défaut entre deux toys (centre à centre), absorbés compris. Règle du jeu : sous 10 toys ils peuvent se coller ; à 10 et plus, à ~1 stud ou moins, ils sont SUPPRIMÉS. Réglage « Source » > « Écart mini entre toys ». Non testé en jeu.
+-- [PATCH morph-grabtype-main] Morph (les 5) : listes de toys retirées ; « Grab Type » (Aura / Click / None) passe sur la première page ; slider « Aura Radius » (0 à 31) visible avec Aura. Non testé en jeu.
+-- [PATCH morph-resume-auto] Morph : toggle « Relancer après respawn » retiré des 5 sous-onglets ; la relance reste toujours active. Non testé en jeu.
+-- [PATCH morph-tabbox] Morph (les 5) : colonne de gauche réunie en UN seul CreateTabbox par sous-onglet (page principale / « Settings » / « Source » ; Voiture : en plus « Roues »). Colonne de droite (Controls, Joueurs, Pilote, Absorber) inchangée. Mêmes Flag. Non testé en jeu.
+-- [PATCH morph-source-v2] Morph (les 5) : bloc « Source des toys » refait comme Toys Aura (Map / Plot / Inventory / Inventory + Plot, un rayon par source, Grab Type, Auto Retake, Let Go When Grabbed, Limit Toys, Grab All). Onglets « Mon plot » et « Réserve » retirés. Non testé en jeu.
 -- [PATCH serpent-tete-pilote] Morph > Serpent : tête = toy choisi au clic (sinon au hasard dans « Toy Source »), virage et accélération progressifs, bloc « Pilote » (joueur qui s'approche + places passagers). Non testé en jeu.
 -- [PATCH morph-araignee] Morph > nouveau sous-onglet « Araignée » : 4 à 12 pattes articulées, démarche alternée, pieds posés au sol, murs / plafonds, saut, vol. Non testé en jeu.
 -- [PATCH morph-graball] Morph (Sphère / Cube / Voiture / Serpent) : bloc « Source des toys » > « Grab » : « Toy Source » (Plot / Inventory / Map), « Map Range » et « Grab All Toys » (anti-kick automatique, Auto Reset en pause). Les toys pris retournent à leur place à l'arrêt, jamais détruits. Non testé en jeu.
@@ -56527,7 +56538,7 @@ Feature("World & Kick Extras", function(F)
     local fkSt = nil   -- nil | "placing" | "active" | "failed"
     -- [PATCH morph-antikick] Anti-kick AUTOMATIQUE quand un morph de l'onglet Morph est activé (Sphere / Cube / Car Morph) : même shuriken que pour Fly,
     -- aucun réglage ajouté (rien à cocher). Lu directement dans les flags des toggles ; collé tant qu'un morph est actif, retiré quand tous sont coupés.
-    local MORPH_FLAGS = { "morph.sphere", "morph.cube", "morph.car", "morph.snake", "morph.spider", "todo.pcar_on" }   -- + Pallet Car (autre onglet, même principe qu'un morph)
+    local MORPH_FLAGS = { "morph.sphere", "morph.car", "morph.snake", "morph.spider", "todo.pcar_on" }   -- + Pallet Car (autre onglet, même principe qu'un morph)
     local function MorphOn()
         local fl = F.Library and F.Library.Flags
         if not fl then return false end
@@ -62786,12 +62797,11 @@ Feature("Morph Sphere", function(F)
     pcall(function() Tab:SetDescription("Tes toys forment une sphère, un cube, une voiture ou un serpent que tu pilotes") end)
     -- [PATCH morph-cube] 3 sous-onglets : « Sphère », « Cube » et « Voiture ». Si la lib refuse, tout reste dans l'onglet Morph.
     do
-        local okS, subs = pcall(function() return Tab:CreateSubTabs({ { Name = "Sphère", Icon = "globe" }, { Name = "Cube", Icon = "box" }, { Name = "Voiture", Icon = "car" }, { Name = "Serpent", Icon = "spline" }, { Name = "Araignée", Icon = "bug" } }) end)
+        local okS, subs = pcall(function() return Tab:CreateSubTabs({ { Name = "Sphère", Icon = "globe" }, { Name = "Voiture", Icon = "car" }, { Name = "Serpent", Icon = "spline" }, { Name = "Araignée", Icon = "bug" } }) end)
         if okS and type(subs) == "table" then
-            _G.INVINCIBLE_CubeTabTmp = subs[2] or subs["Cube"]
-            _G.INVINCIBLE_CarTabTmp = subs[3] or subs["Voiture"]        -- [PATCH morph-car]
-            _G.INVINCIBLE_SnakeTabTmp = subs[4] or subs["Serpent"]      -- [PATCH morph-serpent]
-            _G.INVINCIBLE_SpiderTabTmp = subs[5] or subs["Araignée"]   -- [PATCH morph-araignee]
+            _G.INVINCIBLE_CarTabTmp = subs[2] or subs["Voiture"]        -- [PATCH morph-car]
+            _G.INVINCIBLE_SnakeTabTmp = subs[3] or subs["Serpent"]      -- [PATCH morph-serpent]
+            _G.INVINCIBLE_SpiderTabTmp = subs[4] or subs["Araignée"]   -- [PATCH morph-araignee]
             _G.INVINCIBLE_Shared = _G.INVINCIBLE_Shared or {}   -- [PATCH control-tab] « Control Toy » est maintenant dans l'onglet Control (ControlToyTab posé au démarrage)
             Tab = subs[1] or subs["Sphère"] or Tab
         end
@@ -62823,9 +62833,8 @@ Feature("Morph Sphere", function(F)
     local M = {
         On = false, Gen = 0,
         -- [PATCH morph-cube] forme active (Sphere | Cube) + réglages propres au cube (échangés avec ceux de la sphère à l'activation, voir M.StartCube)
-        StopMode = "Destroy", Shape = "Sphere", CubeGrid = 3, CubeMode = "Slide", CubeTurn = 8, CubeFlip = nil, SphereCfg = nil,
+        StopMode = "Destroy", Shape = "Sphere", CubeGrid = 2, CubeMode = "Tumble", CubeTurn = 8, CubeFlip = nil, SphereCfg = nil,
         CubeKeys = { "Toy", "CountReq", "SizePct", "RadiusOverride", "Speed", "Accel", "Brake", "Jump", "Fly", "FlySpeed", "AirDrift" },
-        CubeCfg = { Toy = "PalletLightBrown", CountReq = 48, SizePct = 100, RadiusOverride = 0, Speed = 40, Accel = 6, Brake = 6, Jump = 45, Fly = false, FlySpeed = 70, AirDrift = 30 },
         -- [PATCH morph-car] VOITURE : réglages propres (échangés avec ceux de la sphère à l'activation, voir M.StartCar)
         CarCfg = { Toy = "PalletLightBrown", CountReq = 60, SizePct = 100, RadiusOverride = 0, Speed = 45, Accel = 6, Brake = 6, Jump = 0, Fly = false, FlySpeed = 70, AirDrift = 0 },
         CarLen = 16, CarWid = 9, CarWheelR = 0, CarWheelN = 8, CarMode = "Classic", CarTurn = 1.6, CarGrip = 12, CarAcc = 35, CarBrake = 45, CarSeat = "On Deck", CarHold = false,
@@ -62833,7 +62842,7 @@ Feature("Morph Sphere", function(F)
         CA_On = false, CA_Mode = "Off", CA_Radius = 10, CA_Height = 10, CA_Show = false, CA_OwnForce = 1, CA_HardLock = false, CU_Mode = "Off", CU_Radius = 20, CU_Speed = 80, CU_Push = 100, CU_PushUp = 25, CU_Show = false, CU_OwnForce = 1, CU_HardLock = false, CarRound = false, CarPlatRVal = 8, PlotShape = "Sphere", StopModeCfg = { Sphere = "Destroy", Cube = "Destroy", Car = "Destroy" }, StashCfg = { Sphere = { Preset = "Create Forms Stash" }, Cube = { Preset = "Create Forms Stash" }, Car = { Preset = "Create Forms Stash" } }, PlotCfg = { Sphere = { FeedSpeed = 140, LoadSlot = "S1" }, Cube = { FeedSpeed = 140, LoadSlot = "S1" }, Car = { FeedSpeed = 140, LoadSlot = "S1" } },  CA_Speed = 80, CA_Push = 100, CA_PushUp = 25, CarTilt = true, CarTiltK = 8, CarTiltMax = 55, CarSlopeGrip = 12, CarSlopeSlide = 15, CarDrift = 0, CarLean = 40, CarSteerResp = 10, CarClimb = 4, CarFollow = 100, CarTravel = 2.5, CarWL = nil, CarWheelY = nil, CarThr = 0, CarMoveDir = 1, CarRP = nil, CarRPT = 0, CarSteerSm = nil, CarAccSm = nil, CarVfPrev = nil, CarWheelGnd = false, CarUp = nil, CarPlatPos = "Top", CarPlatR = 0, CarWheelCount = 4, CarWheel3 = "Front", CarWheel4 = "Corners", CarWAbs = false, CarWAbsR = 12, CarWG = false, CarWGR = 6, CarWGOff = 1.5, CarWGSpeed = 120, CarWAbsShow = false, AbsWZ = nil,   -- [PATCH car-wheel-absorb]   -- [PATCH car-attract] état Attract voiture
         -- sphère
         Toy = "PalletLightBrown", Count = 30, CountReq = 30, Cap = 120, SizePct = 100, RadiusOverride = 0, Transparency = 0.4, Smooth = true,
-        Layout = "Mosaic", Facing = "Inward", Irreg = 0, Seed = 1,        -- [PATCH morph-simplify] défaut : Mosaic (pallets), irrégularité 0        -- Layout = Sphere (facettes) | Mosaic (pavage aléatoire sans trou) ; Facing / Irreg / Seed : Mosaic seulement
+        Model = "Boule", Faces = 30, ToyTotal = 30, Facing = "Inward",     -- [PATCH sphere-modeles]
         Seat = "Attached", SeatY = -0.5,
         Weight = 1, Massless = false, Stash = false, PlotSpoof = false, StashReady = false, StashCF = nil, StashPreset = "Create Forms Stash", StashCustom = nil, Absorb = false, AbsMax = 500, AbsOthers = true, AbsAll = false, AbsReach = 60, AbsShow = false, Ghost = false, Abs = {}, AbsSet = {}, AbsT = 0,   -- [PATCH morph-absorb] objets absorbés par la sphère
         -- contrôle (valeurs « Help »)
@@ -62845,7 +62854,8 @@ Feature("Morph Sphere", function(F)
         Boost = 0, LastJump = 0, Safe = nil, Clock = nil, FilterT = 0, NC = 0,
     }
     local SphereToggle
-    M.CubeTab = _G.INVINCIBLE_CubeTabTmp _G.INVINCIBLE_CubeTabTmp = nil
+    function M.IsCube() return M.Shape == "Sphere" and M.Model == "Cube" end   -- [PATCH sphere-modeles]
+    function M.IsFaced() return M.Shape == "Sphere" and M.FaceRoll ~= false and M.Model ~= "Cube" and M.Model ~= "Gyroscope" end   -- [PATCH sphere-faces]
     M.CarTab = _G.INVINCIBLE_CarTabTmp _G.INVINCIBLE_CarTabTmp = nil      -- [PATCH morph-car]
     M.SnakeTab = _G.INVINCIBLE_SnakeTabTmp _G.INVINCIBLE_SnakeTabTmp = nil      -- [PATCH morph-serpent]
     M.SpiderTab = _G.INVINCIBLE_SpiderTabTmp _G.INVINCIBLE_SpiderTabTmp = nil
@@ -63072,7 +63082,27 @@ Feature("Morph Sphere", function(F)
     local PHI = (1 + math.sqrt(5)) / 2
     local function FacetDirs(n, flat)
         local pts = {}
-        if flat and n == 30 then
+        local exact                                                       -- [PATCH sphere-modeles] solides réguliers à 4 / 6 / 8 / 12 / 20 faces
+        if flat and (n == 4 or n == 6 or n == 8 or n == 12 or n == 20) then
+            exact = {}
+            local function add(x, y, z) exact[#exact + 1] = Vector3.new(x, y, z).Unit end
+            local q = 1 / PHI
+            if n == 4 then add(1, 1, 1) add(1, -1, -1) add(-1, 1, -1) add(-1, -1, 1)
+            elseif n == 6 then for _, v in ipairs({ -1, 1 }) do add(v, 0, 0) add(0, v, 0) add(0, 0, v) end
+            else
+                for _, a in ipairs({ -1, 1 }) do for _, b in ipairs({ -1, 1 }) do
+                    if n == 12 then add(0, a, b * PHI) add(a, b * PHI, 0) add(b * PHI, 0, a)
+                    else
+                        if n == 20 then add(0, a * PHI, b * q) add(a * PHI, b * q, 0) add(b * q, 0, a * PHI) end
+                        for _, c in ipairs({ -1, 1 }) do add(a, b, c) end
+                    end
+                end end
+            end
+            table.sort(exact, function(p, r) return p.Y > r.Y end)
+        end
+        if exact then
+            pts = exact
+        elseif flat and n == 30 then
             local a, b, c = 0.5, PHI / 2, PHI * PHI / 2
             for _, s in ipairs({ 1, -1 }) do
                 pts[#pts + 1] = Vector3.new(0, 0, s * PHI)
@@ -63112,86 +63142,242 @@ Feature("Morph Sphere", function(F)
     -- sphère : chaque toy a son « haut » dirigé vers l'extérieur.
     --   toy rond  (coconut) : nuage régulier, rayon d'après la surface couverte ;
     --   toy plat  (pallet)  : FACETTES tangentes (comme un solide à 30 faces) ; le rayon est calculé pour que deux pallets voisins ne se touchent jamais
-    -- ───── MOSAIC : pavage de la sphère par des toys plats, SANS trou ─────────────────────────────
-    -- Parallèles (anneaux) régulièrement espacés ; sur chaque anneau, assez de toys pour que leurs largeurs se chevauchent (vu du centre).
-    -- La marge de chevauchement augmente avec l'irrégularité, donc même une sphère « bosselée » reste pleine.
-    local function MosaicMargin()
-        return math.clamp(0.84 - (M.Irreg / 100) * 1.1, 0.5, 0.9)
+    -- ───── [PATCH morph-ecart] ÉCART MINI ENTRE TOYS ─────
+    -- Règle du jeu (mesurée avec le test de distance) : sous 10 toys ils peuvent être collés les uns sur les autres ; à partir de 10 toys,
+    -- à environ 1 stud d'écart ou moins (centre à centre), le serveur les SUPPRIME. Les morphs bougent : on garde 2 studs par défaut (marge).
+    -- Réglable par forme : « Source » > « Écart mini entre toys » (0 = désactivé).
+    M.GapCfg = {}
+    function M.GapFor(n)                                            -- écart à respecter pour « n » toys (0 = aucun)
+        if n < 10 then return 0 end
+        return M.GapCfg[M.Shape or "Sphere"] or 2
     end
-    local function MosaicSlots(R, A, B)
-        local margin = MosaicMargin()
-        local half = math.atan(B / (2 * R))
-        local rows = math.max(2, math.ceil(math.pi / math.max(2 * half * margin, 0.05)))
-        local list = { { 0, 0 }, { math.pi, 0 } }                         -- les deux pôles : un toy chacun
-        for k = 1, rows - 1 do
-            local th = k * math.pi / rows
-            local hw = math.atan(A / (2 * R * math.sin(th)))
-            local n = math.max(3, math.ceil(2 * math.pi / math.max(2 * hw * margin, 0.05)))
-            local stagger = (k % 2) * 0.5                                   -- anneaux décalés d'une demi-case (comme des briques)
-            for j = 0, n - 1 do list[#list + 1] = { th, (j + stagger) / n * 2 * math.pi } end
-        end
-        return list
-    end
-    local function MosaicCount(R, A, B) return #MosaicSlots(R, A, B) end
-
-    local function BuildMosaic(info, req)
-        local A, B = info.TX * 0.96, info.TZ * 0.96
-        local R
-        if M.RadiusOverride > 0 then
-            R = math.max(M.RadiusOverride, 3.5)
-        else
-            local lo, hi = math.max(3.5, math.max(A, B) * 0.8), 80          -- plus grand rayon dont le nombre de toys reste <= demandé
-            if MosaicCount(lo, A, B) >= req then
-                R = lo
-            else
-                for _ = 1, 28 do
-                    local mid = (lo + hi) / 2
-                    if MosaicCount(mid, A, B) <= req then lo = mid else hi = mid end
+    -- écarte les points trop proches. Q = positions ; les indices > nb sont fixes (obstacles). Modifie Q.
+    function M.GapSolve(Q, nb, gap, iters)
+        local total, order, moved = #Q, {}, false
+        for i = 1, total do order[i] = i end
+        local function byX(a, b) return Q[a].X < Q[b].X end
+        local g2, goal = (gap * 0.998) ^ 2, gap * 1.03
+        for _ = 1, iters do
+            table.sort(order, byX)                                  -- tri sur X : on ne compare que les voisins
+            moved = false
+            for a = 1, total - 1 do
+                local i = order[a]
+                for b = a + 1, total do
+                    local j = order[b]
+                    local d = Q[j] - Q[i]
+                    if d.X >= gap then break end
+                    local m2 = d:Dot(d)
+                    if m2 < g2 and (i <= nb or j <= nb) then
+                        local len, dir = math.sqrt(m2), nil
+                        if len > 0.001 then
+                            dir = d / len
+                        else                                        -- exactement au même endroit : direction fixe propre à la paire
+                            local k = i * 31 + j
+                            local y = 1 - 2 * ((k * 0.4142136) % 1)
+                            local r = math.sqrt(math.max(1 - y * y, 0))
+                            dir = Vector3.new(math.cos(k * 2.39996) * r, y, math.sin(k * 2.39996) * r)
+                        end
+                        local need = goal - len
+                        if i <= nb and j <= nb then
+                            Q[i] -= dir * (need / 2)
+                            Q[j] += dir * (need / 2)
+                        elseif i <= nb then
+                            Q[i] -= dir * need
+                        else
+                            Q[j] += dir * need
+                        end
+                        moved = true
+                    end
                 end
-                R = lo
+            end
+            if not moved then break end
+        end
+    end
+    -- à chaque frame : filet de sécurité commun aux 5 formes. rec.Push = décalage (repère du noyau) ajouté à la place du toy.
+    function M.GapStep(cf)
+        local Q, P, R = {}, {}, {}
+        local gap = M.GapFor(#M.Models)
+        for _, model in ipairs(M.Models) do
+            local rec = M.Parts[model]
+            local off = rec and M.Offsets[rec.Slot]
+            if off and gap > 0 and not M.Stash then
+                local n = #R + 1
+                R[n], P[n] = rec, (off * rec.Inv).Position
+                Q[n] = rec.Push and (P[n] + rec.Push * 0.95) or P[n]
+            elseif rec then
+                rec.Push = nil
             end
         end
-        R = math.clamp(R, 3.5, 80)
-        local list = MosaicSlots(R, A, B)
-        local rng = Random.new(M.Seed)
-        for i = #list, 2, -1 do                                           -- ordre aléatoire : les toys se placent n'importe où
-            local j = rng:NextInteger(1, i)
-            list[i], list[j] = list[j], list[i]
+        local nb = #R
+        if nb == 0 then return end
+        local head = M.Shape == "Snake" and M.SnakeHeadRec        -- la tête du serpent ne bouge pas : le corps s'en écarte
+        if head and head.Part.Parent then Q[nb + 1] = cf:PointToObjectSpace(head.Part.Position) end
+        M.GapSolve(Q, nb, gap, 6)
+        for n = 1, nb do
+            local push = Q[n] - P[n]
+            R[n].Push = push:Dot(push) > 0.0004 and push or nil
         end
-        -- bosses douces (quelques ondes sur la sphère) + petit hasard par toy -> sphère « pas ronde »
-        local bumps = {}
-        for i = 1, 4 do
-            local d = Vector3.new(rng:NextNumber(-1, 1), rng:NextNumber(-1, 1), rng:NextNumber(-1, 1))
-            if d.Magnitude < 0.1 then d = Vector3.new(0, 1, 0) end
-            bumps[i] = { d.Unit, rng:NextNumber(0.9, 2.4), rng:NextNumber(0, 6.2832), rng:NextNumber(0.5, 1) }
+    end
+    -- place libre pour un toy ABSORBÉ (position fixe, choisie une fois) : à « gap » studs des toys du morph et des autres absorbés
+    function M.GapSpot(pos, center)
+        local others = {}
+        for _, model in ipairs(M.Models) do
+            local rec = M.Parts[model]
+            local off = rec and M.Offsets[rec.Slot]
+            if off then others[#others + 1] = (off * rec.Inv).Position + (rec.Push or Vector3.zero) end
         end
-        local wsum = 0
-        for _, b in ipairs(bumps) do wsum += b[4] end
-        local irr = M.Irreg / 100
-        local sign = (M.Facing == "Outward") and 1 or -1                  -- Inward : la face du toy regarde le centre
-        local square = math.abs(A - B) / math.max(A, B) < 0.08
-        local out = table.create(#list)
-        for k, sl in ipairs(list) do
-            local th, ph = sl[1], sl[2]
-            local u = Vector3.new(math.sin(th) * math.cos(ph), math.cos(th), math.sin(th) * math.sin(ph))
-            local bump = 0
-            for _, b in ipairs(bumps) do bump += b[4] * math.sin(b[2] * math.pi * u:Dot(b[1]) + b[3]) end
-            bump /= wsum
-            local rr = R * (1 + irr * (0.75 * bump + 0.25 * rng:NextNumber(-1, 1))) + (k % 3) * 0.05
-            local east = Vector3.new(-math.sin(ph), 0, math.cos(ph))
-            local cf = CFrame.fromMatrix(u * rr, east, u * sign)
-            local yaw = rng:NextNumber(-1, 1) * irr * 1.1
-            if square then yaw += rng:NextInteger(0, 3) * math.pi / 2 end
-            cf = cf * CFrame.Angles(rng:NextNumber(-1, 1) * irr * 0.5, yaw, rng:NextNumber(-1, 1) * irr * 0.5)
-            out[k] = cf
+        for _, a in ipairs(M.Abs) do others[#others + 1] = a.Rel.Position end
+        local gap = M.GapFor(#others + 1)
+        if gap <= 0 then return pos end
+        -- grille de cases « gap » : on ne compare qu'aux voisins (reste rapide avec des centaines d'absorbés)
+        local grid = {}
+        local function key(x, y, z) return x + y * 2003 + z * 4012009 end
+        for _, o in ipairs(others) do
+            local k = key(math.floor(o.X / gap), math.floor(o.Y / gap), math.floor(o.Z / gap))
+            local c = grid[k]
+            if c then c[#c + 1] = o else grid[k] = { o } end
         end
-        M.Radius = R
-        M.Count = #out
-        M.Offsets = out
+        local g2 = gap * gap
+        local function free(p)
+            local cx, cy, cz = math.floor(p.X / gap), math.floor(p.Y / gap), math.floor(p.Z / gap)
+            for x = cx - 1, cx + 1 do
+                for y = cy - 1, cy + 1 do
+                    for z = cz - 1, cz + 1 do
+                        local c = grid[key(x, y, z)]
+                        if c then
+                            for _, o in ipairs(c) do
+                                local d = o - p
+                                if d:Dot(d) < g2 then return false end
+                            end
+                        end
+                    end
+                end
+            end
+            return true
+        end
+        if free(pos) then return pos end
+        local base, t, cand = (pos - center).Magnitude, 0, pos
+        for shell = 0, 60 do                                        -- couches de plus en plus larges autour du centre
+            local rad = base + shell * gap * 0.5
+            for _ = 1, math.clamp(math.floor(12 * (rad / gap) ^ 2), 8, 300) do
+                t += 1
+                local y = 1 - 2 * ((t * 0.4142136) % 1)
+                local r = math.sqrt(math.max(1 - y * y, 0))
+                cand = center + Vector3.new(math.cos(t * 2.39996) * r, y, math.sin(t * 2.39996) * r) * rad
+                if free(cand) then return cand end
+            end
+        end
+        return cand
+    end
+
+    -- ───── [PATCH sphere-modeles] MODÈLES du sous-onglet Sphère (Boule = facettes, gérée dans BuildOffsets) ─────
+    function M.ModelLayout(info, flat)
+        local model = M.Model
+        local n = math.max(math.min(M.CountReq, M.Cap), 1)
+        if model == "Cube" then                                     -- 6 faces, grille g x g de toys par face
+            local d = (flat and info.TX and info.TZ) and math.max(info.TX, info.TZ) * 1.02 or M.ToyD
+            d = math.max(d, 0.5)
+            local g = math.clamp(math.floor(M.CubeGrid or 2), 1, math.max(1, math.floor(math.sqrt(M.Cap / 6))))
+            local R = M.RadiusOverride > 0 and M.RadiusOverride or (g * d / 2)
+            R = math.clamp(math.max(R, g * M.GapFor(6 * g * g) * 0.73), 3.5, 60)
+            local out, st = {}, 2 * R / g
+            for _, u in ipairs({ Vector3.yAxis, -Vector3.yAxis, Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis }) do
+                local ref = math.abs(u.Y) > 0.98 and Vector3.xAxis or Vector3.yAxis
+                local t1 = ref:Cross(u).Unit
+                local t2 = u:Cross(t1)
+                for gi = 1, g do
+                    for gj = 1, g do
+                        local a, b = (gi - 0.5) * st - R, (gj - 0.5) * st - R
+                        out[#out + 1] = CFrame.fromMatrix(u * R + t1 * a + t2 * b, t1, u)
+                    end
+                end
+            end
+            M.Radius, M.Count, M.Offsets = R, #out, out
+            M.SetHull({ Vector3.yAxis, -Vector3.yAxis, Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis }, 4, R * 1.5)
+            return true
+        end
+        if model == "Gyroscope" then                                -- 3 anneaux croisés
+            local per = math.max(math.floor(n / 3), 1)
+            local len = (flat and info.TZ) or M.ToyD
+            local R = M.RadiusOverride > 0 and M.RadiusOverride or math.clamp(per * len * 1.02 / (2 * math.pi) * (M.SizePct / 100), 3.5, 60)
+            R = math.max(R, per * M.GapFor(per * 3) / (2 * math.pi))
+            local sign = (M.Facing == "Outward") and 1 or -1
+            local out = {}
+            for ring = 0, 2 do
+                for j = 0, per - 1 do
+                    local a = (j + 0.25 + ring * 0.2) / per * 2 * math.pi
+                    local c, s = math.cos(a), math.sin(a)
+                    local u = ring == 0 and Vector3.new(c, s, 0) or ring == 1 and Vector3.new(0, c, s) or Vector3.new(s, 0, c)
+                    local axis = ring == 0 and Vector3.zAxis or ring == 1 and Vector3.xAxis or Vector3.yAxis
+                    out[#out + 1] = CFrame.fromMatrix(u * (R + ring * 0.2), axis, u * sign)
+                end
+            end
+            M.Radius, M.Count, M.Offsets = R, #out, out
+            return true
+        end
+        if model == "Diamant" then                                  -- 8 faces triangulaires, k(k+1)/2 toys par face
+            local k = 1
+            while 4 * (k + 1) * (k + 2) <= n do k += 1 end
+            local d = (flat and info.TX and info.TZ) and (info.TX + info.TZ) / 2 or M.ToyD
+            local a = math.max(k * d / 1.6 * (M.SizePct / 100), k * M.GapFor(4 * k * (k + 1)) / 1.4)
+            local b = math.clamp(M.RadiusOverride > 0 and M.RadiusOverride or a * 1.35, 3.5, 60)
+            a = b / 1.35
+            local out = {}
+            for _, sx in ipairs({ -1, 1 }) do for _, sy in ipairs({ -1, 1 }) do for _, sz in ipairs({ -1, 1 }) do
+                local normal = Vector3.new(sx / a, sy / b, sz / a).Unit
+                local right = Vector3.yAxis:Cross(normal).Unit
+                for i = 0, k - 1 do
+                    for j = 0, k - 1 - i do
+                        local wa, wb = (i + 1 / 3) / k, (j + 1 / 3) / k
+                        local p = Vector3.new(sx * a * wa, sy * b * wb, sz * a * (1 - wa - wb))
+                        out[#out + 1] = CFrame.fromMatrix(p, right, normal)
+                    end
+                end
+            end end end
+            M.Radius, M.Count, M.Offsets = b, #out, out
+            if M.IsFaced() then                                     -- posé sur une des 8 faces
+                local normals = {}
+                for _, sx in ipairs({ -1, 1 }) do for _, sy in ipairs({ -1, 1 }) do for _, sz in ipairs({ -1, 1 }) do
+                    normals[#normals + 1] = Vector3.new(sx / a, sy / b, sz / a).Unit
+                end end end
+                M.Radius = 1 / math.sqrt(2 / (a * a) + 1 / (b * b)) + ((info and info.Thick) or M.ToyD) / 2
+                M.SetHull(normals, 3, b)
+            end
+            return true
+        end
+        if model == "Étoile" then                                   -- 12 pointes (les toys s'alignent le long de chaque pointe)
+            local arms = {}
+            for _, a in ipairs({ -1, 1 }) do for _, b in ipairs({ -PHI, PHI }) do
+                for _, v in ipairs({ Vector3.new(0, a, b), Vector3.new(a, b, 0), Vector3.new(b, 0, a) }) do arms[#arms + 1] = v.Unit end
+            end end
+            local len = math.max((flat and info.TZ) or M.ToyD, M.GapFor(n), 1)
+            local per = math.ceil(n / 12)
+            local r0 = math.max(len * 0.9, 3)
+            local R = M.RadiusOverride > 0 and M.RadiusOverride or (r0 + per * len * (M.SizePct / 100))
+            R = math.clamp(R, 3.5, 60)
+            r0 = math.min(r0, R * 0.5)
+            local step = (R - r0) / per
+            local out = {}
+            for i = 0, n - 1 do
+                local u = arms[i % 12 + 1]
+                local ref = math.abs(u.Y) > 0.98 and Vector3.xAxis or Vector3.yAxis
+                local up = (ref - u * ref:Dot(u)).Unit
+                out[#out + 1] = CFrame.fromMatrix(u * (r0 + (i // 12 + 0.5) * step), up:Cross(u), up)
+            end
+            M.Radius, M.Count, M.Offsets = R, #out, out
+            if M.IsFaced() then                                     -- posé sur 3 pointes (20 faces)
+                local tip = r0 + (math.max(n // 12, 1) - 0.5) * step + len / 2
+                M.Radius = tip * 0.7947 + ((info and info.Thick) or M.ToyD) * 0.3
+                M.SetHull(FacetDirs(20, true), 3, tip)
+            end
+            return true
+        end
+        return false
     end
 
     local function BuildOffsets()
         M.RailSlots = nil                                           -- [PATCH car-rails] recalculé par la branche voiture
+        M.Hull = nil                                                -- [PATCH sphere-faces]
         local info = M.Info[M.Toy]
         local flat = info ~= nil and info.Flat
         if M.Shape == "Spider" then M.SpiderLayout(info, flat) return end   -- [PATCH morph-araignee]
@@ -63199,7 +63385,8 @@ Feature("Morph Sphere", function(F)
         if M.Shape == "Car" then                                   -- [PATCH morph-car] VOITURE : plateforme plate (grille de toys) + 4 roues (anneau de toys qui tourne)
             local tx = (flat and info.TX) or M.ToyD
             local tz = (flat and info.TZ) or M.ToyD
-            tx, tz = math.max(tx, 0.5), math.max(tz, 0.5)
+            local cgap = M.GapFor(10)                                       -- [PATCH morph-ecart]
+            tx, tz = math.max(tx, 0.5, cgap), math.max(tz, 0.5, cgap)
             local th = math.clamp((info and info.Thick) or 0.6, 0.2, 4)
             local nw = math.clamp(math.floor(M.CarWheelN or 8), 3, 40)      -- [PATCH car-wheel-layout] min 3 toys par roue (max 40 : [PATCH car-wheeln-max])
             local nwheels = math.clamp(math.floor(M.CarWheelCount or 4), 1, 4)   -- [PATCH car-wheel-layout]
@@ -63207,6 +63394,7 @@ Feature("Morph Sphere", function(F)
             local chord = (tx + tz) / 2
             local wr = ((M.CarWheelR or 0) > 0) and M.CarWheelR or (chord * 1.02 / (2 * math.sin(math.pi / nw)))
             wr = math.clamp(wr, 0.5, 40)                                   -- [PATCH car-wheel-layout] roues plus petites (avant : min 1.5)
+            wr = math.max(wr, cgap / (2 * math.sin(math.pi / nw)))         -- [PATCH morph-ecart] toys d'une roue jamais trop serrés
             local platR = math.clamp(M.CarPlatR or 0, 0, 25)                       -- [PATCH car-platform-radius] > 0 : plateforme ronde
             local cols = math.max(1, math.floor(((platR > 0) and (platR * 2) or (M.CarWid or 9)) / tx + 0.5))
             local rows = math.max(1, math.floor(((platR > 0) and (platR * 2) or (M.CarLen or 16)) / tz + 0.5))
@@ -63336,56 +63524,7 @@ Feature("Morph Sphere", function(F)
             M.Offsets = out
             return
         end
-        if M.Shape == "Cube" then                                  -- [PATCH morph-cube] CUBE : 6 faces, grille g x g de toys par face (le « haut » de chaque toy pointe vers l'extérieur)
-            local d = (flat and info.TX and info.TZ) and math.max(info.TX, info.TZ) * 1.02 or M.ToyD
-            d = math.max(d, 0.5)
-            local g = math.clamp(math.floor(M.CubeGrid or 3), 1, math.max(1, math.floor(math.sqrt(M.Cap / 6))))   -- [PATCH cube-grid] g x g toys par face, 6 g² au total
-            M.Count = 6 * g * g
-            local n = M.Count
-            local R = M.RadiusOverride > 0 and M.RadiusOverride or (g * d / 2)
-            R = math.clamp(R, 3.5, 60)
-            M.Radius = R                                            -- demi-arête du cube (sert aussi au noyau, au sol, à la caméra)
-            local normals = { Vector3.new(0, 1, 0), Vector3.new(0, -1, 0), Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0), Vector3.new(0, 0, 1), Vector3.new(0, 0, -1) }
-            local cells, st = {}, 2 * R / g
-            for _, u in ipairs(normals) do
-                local ref = math.abs(u.Y) > 0.98 and Vector3.new(1, 0, 0) or Vector3.new(0, 1, 0)
-                local t1 = ref:Cross(u).Unit
-                local t2 = u:Cross(t1)
-                for gi = 1, g do
-                    for gj = 1, g do
-                        local a, b = (gi - 0.5) * st - R, (gj - 0.5) * st - R
-                        cells[#cells + 1] = CFrame.fromMatrix(u * R + t1 * a + t2 * b, t1, u)
-                    end
-                end
-            end
-            local total = #cells
-            local out = table.create(n)
-            for k = 1, n do out[k] = cells[math.min(total, math.floor((k - 0.5) * total / n) + 1)] end      -- n toys répartis régulièrement sur les 6 faces
-            M.Offsets = out
-            return
-        end
-        if M.Layout == "Rings" then   -- [PATCH sphere-facile] gyroscope : 3 anneaux croisés
-            local per = math.max(math.floor(math.min(M.CountReq, M.Cap) / 3), 1)
-            local len = (flat and info.TZ) or M.ToyD
-            local R = M.RadiusOverride > 0 and M.RadiusOverride or math.clamp(per * len * 1.02 / (2 * math.pi) * (M.SizePct / 100), 3.5, 60)
-            local sign = (M.Facing == "Outward") and 1 or -1
-            local out = {}
-            for ring = 0, 2 do
-                for j = 0, per - 1 do
-                    local a = (j + 0.25 + ring * 0.2) / per * 2 * math.pi
-                    local c, s = math.cos(a), math.sin(a)
-                    local u = ring == 0 and Vector3.new(c, s, 0) or ring == 1 and Vector3.new(0, c, s) or Vector3.new(s, 0, c)
-                    local axis = ring == 0 and Vector3.zAxis or ring == 1 and Vector3.xAxis or Vector3.yAxis
-                    out[#out + 1] = CFrame.fromMatrix(u * (R + ring * 0.2), axis, u * sign)
-                end
-            end
-            M.Radius, M.Count, M.Offsets = R, #out, out
-            return
-        end
-        if M.Layout == "Mosaic" and flat and info.TX and info.TZ then
-            BuildMosaic(info, math.max(math.min(M.CountReq, M.Cap), 1))
-            return
-        end
+        if M.Shape == "Sphere" and M.ModelLayout(info, flat) then return end   -- [PATCH sphere-modeles]
         M.Count = math.min(M.CountReq, M.Cap)
         local n = math.max(M.Count, 1)
         local pts = FacetDirs(n, flat)
@@ -63400,6 +63539,7 @@ Feature("Morph Sphere", function(F)
             local d = M.ToyD
             radius = math.sqrt(n * d * d * 0.8 / (4 * math.pi)) * (M.SizePct / 100)   -- ~80 % de la surface couverte
         end
+        radius = math.max(radius, M.GapFor(n) * math.sqrt(n) / 3)   -- [PATCH morph-ecart]
         radius = math.clamp(radius, 3.5, 60)
         M.Radius = radius
         local out = table.create(n)
@@ -63410,6 +63550,11 @@ Feature("Morph Sphere", function(F)
             out[k] = CFrame.fromMatrix(u * radius, right, u)
         end
         M.Offsets = out
+        if M.IsFaced() and n >= 4 then                              -- [PATCH sphere-faces] 1 toy = 1 face plate
+            M.Radius = radius + ((info and info.Thick) or M.ToyD) / 2
+            local k = (n == 4 or n == 8 or n == 20) and 3 or ((n == 6 or n == 30) and 4) or (n == 12 and 5) or 6
+            M.SetHull(pts, k, M.Radius)
+        end
     end
 
     -- [PATCH car-wheel-physics] la voiture REPOSE SUR SES 4 ROUES : le noyau (boîte plate) ne touche plus le sol ; 4 boules invisibles (rayon = rayon des roues)
@@ -63470,9 +63615,21 @@ Feature("Morph Sphere", function(F)
             M.CarColliders(core)
             return
         end
+        if M.Shape == "Sphere" then                                 -- [PATCH sphere-modeles] boule <-> boîte selon le modèle
+            local shape = M.IsCube() and Enum.PartType.Block or Enum.PartType.Ball
+            if core.Shape ~= shape then
+                M.CubeFlip = nil
+                local _, yaw = core.CFrame:ToOrientation()
+                core.Shape = shape
+                core.CustomPhysicalProperties = PhysicalProperties.new(M.Weight, M.IsCube() and 0.3 or 1.6, 0.05, 100, 1)
+                core.CFrame = CFrame.new(core.Position + Vector3.new(0, 0.5, 0)) * CFrame.Angles(0, yaw, 0)
+                core.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
         local old = core.Size.X / 2
         local d = M.Radius - old
         if math.abs(d) < 0.01 then return end
+        M.CubeFlip = nil
         core.Size = Vector3.new(M.Radius * 2, M.Radius * 2, M.Radius * 2)
         core.CFrame = core.CFrame + Vector3.new(0, d, 0)           -- la boule grandit / rétrécit vers le haut : elle ne s'enfonce pas dans le sol
     end
@@ -63602,6 +63759,8 @@ Feature("Morph Sphere", function(F)
     end
 
     function SpawnMissing()
+        local gc = M.GrabCfg and M.GrabCfg[M.Shape or "Sphere"]         -- [PATCH morph-source-v2] Aura / Click : aucun toy spawné
+        if gc and gc.Type ~= "None" and M.On then M.GrabMode = true return end
         if M.Spawning or M.Feeding or M.GrabMode or not M.On or #M.Models >= M.Count or not remotesOK then return end     -- [PATCH plot-feed] pas de spawn pendant le convoi
         M.Spawning = true
         local gen = M.Gen
@@ -63927,6 +64086,11 @@ Feature("Morph Sphere", function(F)
                                         rec.Suck = true
                                     end
                                 end
+                                do                                                  -- [PATCH morph-ecart] pas deux toys absorbés au même endroit
+                                    local p = rec.Rel.Position
+                                    local q = M.GapSpot(p, scC)
+                                    if q ~= p then rec.Rel = rec.Rel + (q - p) rec.Suck = true end
+                                end
                                 for _, d in ipairs(model:GetDescendants()) do
                                     if d:IsA("BasePart") then
                                         rec.Orig[d] = { d.CanCollide, d.CanTouch, d.CanQuery }
@@ -64054,51 +64218,100 @@ Feature("Morph Sphere", function(F)
     end
 
     -- ───── [PATCH morph-cube] DÉPLACEMENT DU CUBE : il ne roule pas. « Slide » = il glisse et se tourne vers ta direction, toujours droit · « Tumble » = il bascule d'arête en arête (90° à la fois) ─────
-    local function CubeSnapV(v)
-        local ax, ay, az = math.abs(v.X), math.abs(v.Y), math.abs(v.Z)
-        if ax >= ay and ax >= az then return Vector3.new(v.X > 0 and 1 or -1, 0, 0) end
-        if ay >= az then return Vector3.new(0, v.Y > 0 and 1 or -1, 0) end
-        return Vector3.new(0, 0, v.Z > 0 and 1 or -1)
+    -- ───── [PATCH sphere-faces] AVANCER FACE PAR FACE : M.Hull = directions des faces plates, M.Radius = distance centre -> face ─────
+    function M.SetHull(normals, k, out)
+        local near = {}
+        for i, a in ipairs(normals) do
+            local l, ids = {}, {}
+            for j, b in ipairs(normals) do if i ~= j then l[#l + 1] = { j, a:Dot(b) } end end
+            table.sort(l, function(p, q) return p[2] > q[2] end)
+            for m = 1, math.min(k, #l) do ids[m] = l[m][1] end
+            near[i] = ids
+        end
+        M.Hull = { N = normals, Near = near, Out = out }
     end
+    function M.FaceStep(core, dir, hasInput, boost, dt, now, grounded, flying)
+        local hull = M.Hull
+        if not hull or flying or now - (M.LastJump or 0) < 0.25 then M.CubeFlip = nil return end   -- vol / saut : on ne touche à rien
+        local H, fl = M.Radius, M.CubeFlip
+        if not fl then
+            local cf = core.CFrame
+            local pos, down = cf.Position, -Vector3.yAxis
+            local cur, best = 1, -2
+            for i, v in ipairs(hull.N) do
+                local sc = -cf:VectorToWorldSpace(v).Y
+                if sc > best then cur, best = i, sc end
+            end
+            local n1 = cf:VectorToWorldSpace(hull.N[cur])
+            local tilt = math.acos(math.clamp(-n1.Y, -1, 1))
+            local axis0 = n1:Cross(down)
+            local function level(a)
+                if axis0.Magnitude < 1e-5 then return cf end
+                return CFrame.new(pos) * CFrame.fromAxisAngle(axis0.Unit, a) * (cf - pos)
+            end
+            core.AssemblyAngularVelocity = Vector3.zero
+            if not grounded then return end
+            if hasInput and tilt < 0.1 then
+                local start = level(tilt)
+                local d = Vector3.new(dir.X, 0, dir.Z).Unit
+                local want = d - (M.FlipErr or Vector3.zero) * 0.8          -- corrige la dérive (zigzag autour de ta direction)
+                local pick, score, ph, pn = nil, -math.huge, nil, nil
+                local function try(j)
+                    local n2 = start:VectorToWorldSpace(hull.N[j])
+                    local h = Vector3.new(n2.X, 0, n2.Z)
+                    if j == cur or h.Magnitude < 0.05 or n2.Y > 0.9 then return end
+                    h = h.Unit
+                    if h:Dot(d) > 0.2 and h:Dot(want) > score then pick, score, ph, pn = j, h:Dot(want), h, n2 end
+                end
+                for _, j in ipairs(hull.Near[cur]) do try(j) end
+                if not pick then for j = 1, #hull.N do try(j) end end
+                if pick then
+                    local c = math.clamp(down:Dot(pn), -0.95, 0.999)
+                    local ang = math.acos(c)
+                    local dist = 2 * H * math.tan(ang / 2)
+                    local wall = Workspace:Raycast(pos, ph * (H + dist * 0.5 + 0.5), rayParams)
+                    if not (wall and wall.Normal.Y < 0.5) then
+                        M.FlipErr = (M.FlipErr or Vector3.zero) * 0.6 + (ph - d)
+                        fl = { T = now, Ang = ang, Start = start,
+                            Dur = math.clamp(dist / math.max(M.Speed * boost, 1) * 1.2, 0.05, 1.2),
+                            Pivot = pos + (down + pn) * (H / (1 + c)),       -- arête entre la face posée et la suivante
+                            Axis = pn:Cross(down).Unit }
+                        M.CubeFlip = fl
+                    end
+                end
+            end
+            if not fl then                                                  -- au repos : bien posé sur la face la plus proche
+                if not hasInput then M.FlipErr = nil end
+                if tilt > 0.002 then core.CFrame = level(tilt * (1 - math.exp(-14 * dt))) end
+                local lv = core.AssemblyLinearVelocity
+                local f = math.exp(-12 * dt)
+                core.AssemblyLinearVelocity = Vector3.new(lv.X * f, lv.Y, lv.Z * f)
+                return
+            end
+        end
+        local a = math.clamp((now - fl.T) / fl.Dur, 0, 1)
+        local w = math.clamp((fl.Ang - 0.35) / 1.2, 0, 1)                   -- petites faces : mouvement continu ; grandes : bascule marquée
+        local e = a + (a * a * (3 - 2 * a) - a) * w
+        local ncf = CFrame.new(fl.Pivot) * CFrame.fromAxisAngle(fl.Axis, e * fl.Ang) * CFrame.new(-fl.Pivot) * fl.Start
+        local vel = (ncf.Position - core.Position) / math.max(dt, 1 / 240)
+        if vel.Magnitude > 300 then vel = vel.Unit * 300 end
+        core.CFrame = ncf
+        core.AssemblyLinearVelocity = vel
+        core.AssemblyAngularVelocity = fl.Axis * (fl.Ang * (1 + (6 * a * (1 - a) - 1) * w) / fl.Dur)
+        if a >= 1 then
+            M.CubeFlip = nil
+            core.AssemblyAngularVelocity = Vector3.zero
+            core.AssemblyLinearVelocity = Vector3.new(vel.X, 0, vel.Z)
+            local hit = Workspace:Raycast(ncf.Position, Vector3.new(0, -H + 0.05, 0), rayParams)   -- pente / petite marche : on remonte
+            if hit then core.CFrame = ncf + Vector3.new(0, hit.Position.Y + H - ncf.Position.Y, 0) end
+        end
+    end
+
     function M.CubeStep(core, dir, hasInput, boost, shift, dt, now, grounded, flying)
         local cf = core.CFrame
         local R = M.Radius
         if M.CubeMode == "Tumble" and not flying then
-            local fl = M.CubeFlip
-            if not fl and hasInput and grounded then
-                local d = (math.abs(dir.X) >= math.abs(dir.Z)) and Vector3.new(dir.X > 0 and 1 or -1, 0, 0) or Vector3.new(0, 0, dir.Z > 0 and 1 or -1)
-                local pos = cf.Position
-                local r, u = CubeSnapV(cf.RightVector), CubeSnapV(cf.UpVector)
-                local rot = math.abs(r:Dot(u)) < 0.5 and CFrame.fromMatrix(Vector3.zero, r, u) or CFrame.identity      -- orientation recalée sur les axes (pas de dérive)
-                fl = {
-                    T = now, Dur = math.clamp(2 * R / math.max(M.Speed * boost, 1) * 1.2, 0.12, 1.2),
-                    Pivot = pos + d * R - Vector3.new(0, R, 0),             -- arête du bas, côté direction
-                    Axis = Vector3.new(0, 1, 0):Cross(d),
-                    Start = CFrame.new(pos) * rot,
-                }
-                M.CubeFlip = fl
-            end
-            if fl then
-                local a = math.clamp((now - fl.T) / fl.Dur, 0, 1)
-                local e = a * a * (3 - 2 * a)
-                local ncf = CFrame.new(fl.Pivot) * CFrame.fromAxisAngle(fl.Axis, e * math.pi / 2) * CFrame.new(-fl.Pivot) * fl.Start
-                local vel = (ncf.Position - core.Position) / dt
-                if vel.Magnitude > 300 then vel = vel.Unit * 300 end
-                core.CFrame = ncf
-                core.AssemblyLinearVelocity = vel
-                core.AssemblyAngularVelocity = fl.Axis * ((math.pi / 2) * 6 * a * (1 - a) / fl.Dur)
-                if a >= 1 then
-                    M.CubeFlip = nil
-                    core.AssemblyAngularVelocity = Vector3.zero
-                end
-                return
-            end
-            core.AssemblyAngularVelocity = Vector3.zero                       -- au repos : posé bien à plat, sans glissade
-            if grounded then
-                local lv = core.AssemblyLinearVelocity
-                local f = math.exp(-12 * dt)
-                core.AssemblyLinearVelocity = Vector3.new(lv.X * f, lv.Y, lv.Z * f)
-            end
+            M.FaceStep(core, dir, hasInput, boost, dt, now, grounded, flying)
             return
         end
         M.CubeFlip = nil
@@ -65022,7 +65235,7 @@ Feature("Morph Sphere", function(F)
         table.clear(M.CharState)
         if rider and M.Shape ~= "Car" then pcall(M.RiderStepOut, core, root, char) end   -- [PATCH rider-all] sphère / cube : tu sors à côté (le noyau est solide)
         if rider then
-            if M.Shape ~= "Car" then Say("Rider Drive : tu es libre. Le joueur choisi (capturé dès qu'il est à moins de 27 studs de toi) pilote la " .. (M.Shape == "Cube" and "cube" or "sphère") .. ".", "Success", 5) else
+            if M.Shape ~= "Car" then Say("Rider Drive : tu es libre. Le joueur choisi (capturé dès qu'il est à moins de 27 studs de toi) pilote la " .. (M.IsCube() and "cube" or "sphère") .. ".", "Success", 5) else
             Say("Rider Drive : tu es libre, la plateforme est solide. Le joueur choisi (capturé dès qu'il est à moins de 27 studs de toi) conduit.", "Success", 5) end
         else
         M.ParkPromptMake(core)
@@ -65052,7 +65265,7 @@ Feature("Morph Sphere", function(F)
             pcall(function() hum.WalkSpeed, hum.JumpPower, hum.JumpHeight = 0, 0, 0 end)
             pcall(function()
                 LP.CameraMode = Enum.CameraMode.Classic
-                local minZ = M.CamDist > 0 and M.CamDist or (M.Radius * (M.Shape == "Cube" and 1.9 or 1.6) + 4)
+                local minZ = M.CamDist > 0 and M.CamDist or (((M.Shape == "Sphere" and M.Hull and not M.IsCube() and M.Hull.Out) or M.Radius) * (M.IsCube() and 1.9 or 1.6) + 4)
                 LP.CameraMaxZoomDistance = math.max((M.Saved and M.Saved.MaxZ) or 128, minZ + 60)
                 LP.CameraMinZoomDistance = minZ
             end)
@@ -65321,7 +65534,17 @@ Feature("Morph Sphere", function(F)
         local wy = Vector3.new(0, w.Y, 0)
         local wh = w - wy
         local hasInput = dir.Magnitude > 0.01
-        local target = (hasInput and (M.Shape == "Sphere" or M.Shape == "Snake" or M.Shape == "Spider")) and Vector3.new(0, 1, 0):Cross(dir) * (M.Speed * boostMult / R0) or Vector3.zero    -- [PATCH morph-cube] le cube ne roule pas
+        M.SpiderNear = nil                                          -- [PATCH araignee-murs] mur devant : elle ralentit et commence à se cabrer
+        if M.Shape == "Spider" and M.SpiderWall and not M.Fly and hasInput and M.SpiderGeo then
+            local far = M.SpiderGeo.H + M.SpiderGeo.Reach
+            local hit = Workspace:Raycast(cpos, dir.Unit * far, rayParams)
+            if hit and math.abs(hit.Normal.Y) < 0.6 and dir.Unit:Dot(-hit.Normal) > 0.35 then
+                local t = math.clamp((far - hit.Distance) / math.max(far - (R0 + 2.5), 1), 0, 1)
+                M.SpiderNear = { N = hit.Normal, T = t }
+                boostMult *= 1 - (1 - (M.SpiderWallSpd or 0.45)) * t
+            end
+        end
+        local target = (hasInput and (M.Shape == "Sphere" or M.Shape == "Snake" or M.Shape == "Spider") and not M.IsCube() and not M.IsFaced()) and Vector3.new(0, 1, 0):Cross(dir) * (M.Speed * boostMult / R0) or Vector3.zero    -- [PATCH morph-cube] le cube ne roule pas
         local k = hasInput and M.Accel or M.Brake
         if shift then k = 25 end
         if not (M.Shape == "Car" and M.CarAirFree) then                   -- [PATCH car-fall-mode] chute réaliste : on ne freine pas la rotation en l'air
@@ -65339,7 +65562,7 @@ Feature("Morph Sphere", function(F)
         -- [PATCH morph-wall-air-speed] ROULER SUR LES MURS (toggle « Wall Roll ») : tu pousses vers un mur raide -> la boule s'y plaque, la gravité est annulée,
         -- W = monter, A / D = aller de côté (relatif à la caméra). Une fois accrochée, elle reste accrochée tant que tu appuies sur une direction.
         local wallN, wdir
-        if ((M.WallRoll and M.Shape == "Sphere") or (M.SnakeWall and M.Shape == "Snake") or (M.SpiderWall and M.Shape == "Spider")) and (not M.Fly) and mv.Magnitude > 0.05 and cam and now > (M.WallOffT or 0) then
+        if ((M.WallRoll and M.Shape == "Sphere" and not M.IsCube() and not M.IsFaced()) or (M.SnakeWall and M.Shape == "Snake") or (M.SpiderWall and M.Shape == "Spider")) and (not M.Fly) and (mv.Magnitude > 0.05 or (M.Shape == "Spider" and now - (M.WallT or 0) < 0.3)) and cam and now > (M.WallOffT or 0) then
             local n, isCeil = M.FindWall(cpos, R0, dir)
             -- [PATCH sphere-ceiling] plafond : on s'y accroche si on y est DÉJÀ (mur -> plafond, ou plafond en cours) ou si on monte vite vers lui (saut) ; sinon la sphère roule normalement dessous
             local ceilOk = isCeil and (now - (M.WallT or 0) < 0.3 or core.AssemblyLinearVelocity.Y > 8)
@@ -65359,8 +65582,17 @@ Feature("Morph Sphere", function(F)
                 cr = cr - n * cr:Dot(n)
                 cr = cr.Magnitude > 0.05 and cr.Unit or wu:Cross(n)
                 local wd = wu * (-mv.Z) + cr * mv.X
+                if M.Shape == "Spider" and not isCeil then           -- [PATCH araignee-murs] vers le mur = monter, à l'opposé = descendre
+                    local nh = Vector3.new(n.X, 0, n.Z).Unit
+                    local into = dir:Dot(-nh)
+                    wd = wu * into + (dir + nh * into)
+                end
                 if wd.Magnitude > 1 then wd = wd.Unit end
-                if wd.Magnitude > 0.01 then wallN, wdir = n, wd end
+                if M.Shape == "Spider" and wd.Y < -0.2 and Workspace:Raycast(cpos, Vector3.new(0, -(R0 + 1), 0), rayParams) then
+                    M.WallOffT, M.WallT = now + 0.35, 0              -- arrivée en bas : elle repasse au sol
+                elseif wd.Magnitude > 0.01 or M.Shape == "Spider" then
+                    wallN, wdir = n, wd
+                end
             end
         end
         M.SpiderUp = wdir and wallN or nil                           -- [PATCH morph-araignee]
@@ -65368,12 +65600,27 @@ Feature("Morph Sphere", function(F)
         if wdir then
             M.WallT = now
             local sp = M.Shape == "Snake" and math.max(M.SnakeSpd or 0, 8) or M.Speed * boostMult   -- [PATCH serpent-tete-pilote]
+            if M.Shape == "Spider" then                              -- [PATCH araignee-murs] plus lente sur les murs
+                sp = M.Speed * (1 + (M.BoostMax - 1) * (M.Boost / 2)) * (M.SpiderWallSpd or 0.45)
+                M.SpiderClimb = { N = wallN, Up = wdir.Y > 0.4, T = now, Sp = sp }
+            end
             local kk = 1 - math.exp(-math.max(M.Accel, 6) * dt)
             core.AssemblyAngularVelocity = core.AssemblyAngularVelocity:Lerp(wallN:Cross(wdir) * (sp / R0), kk)   -- roule autour de l'axe (normale x direction)
             local lv0 = core.AssemblyLinearVelocity + Vector3.new(0, Workspace.Gravity * dt, 0)                   -- gravité annulée
             local along = lv0 - wallN * lv0:Dot(wallN)
             along = along:Lerp(wdir * sp, kk)
             core.AssemblyLinearVelocity = along - wallN * (M.WallStick or 14)                                    -- plaquée contre le mur
+        end
+
+        -- [PATCH araignee-murs] plus de mur alors qu'elle montait : petit élan pour passer par-dessus le rebord
+        local climb = M.SpiderClimb
+        if climb and M.Shape == "Spider" and not wdir then
+            if climb.Up and now - climb.T < 0.1 and now - (M.LastJump or 0) > 0.4 and not M.Fly then
+                local v = Vector3.new(0, math.sqrt(2 * Workspace.Gravity * (R0 * 0.5 + 1)), 0) - climb.N * math.max(climb.Sp, R0 * 3)
+                core.AssemblyLinearVelocity = v
+                M.SpiderMountT = now + 0.45
+            end
+            M.SpiderClimb = nil
         end
 
         -- [PATCH morph-fly] VOL (toggle « Sphere Fly ») : la sphère va où regarde la caméra (W/S avant/arrière, A/D côtés, Espace monte, Shift descend, Ctrl boost).
@@ -65447,10 +65694,11 @@ Feature("Morph Sphere", function(F)
 
         -- souris verrouillée (option, comme Help) : libérée dès que tu écris dans le chat
         if M.LockMouse and not riderFree then
-            UIS.MouseBehavior = (typing or M.PickingHead) and Enum.MouseBehavior.Default or Enum.MouseBehavior.LockCenter
+            UIS.MouseBehavior = (typing or M.PickingHead or (M.Shape == "Snake" and M.SnakeK == 2 and M.SnakeFreeMouse)) and Enum.MouseBehavior.Default or Enum.MouseBehavior.LockCenter
         end
 
-        if M.Shape == "Cube" then M.CubeStep(core, dir, hasInput, boostMult, shift, dt, now, grounded, flying) end      -- [PATCH morph-cube]
+        if M.IsFaced() then M.FaceStep(core, dir, hasInput, boostMult, dt, now, grounded, flying) end   -- [PATCH sphere-faces]
+        if M.IsCube() then M.CubeStep(core, dir, hasInput, boostMult, shift, dt, now, grounded, flying) end      -- [PATCH morph-cube]
         if M.Shape == "Car" then M.CarStep(core, dir, hasInput, boostMult, shift, dt, now, grounded, mv, typing) end    -- [PATCH morph-car]
         end                                                          -- [PATCH car-park] fin du bloc de conduite
         local cf = core.CFrame
@@ -65494,10 +65742,12 @@ Feature("Morph Sphere", function(F)
         local doNC = now - M.NC > 0.6
         if doNC then M.NC = now end
         local grabBudget = 43                                       -- [PATCH morph-own] max 43 reprises de propriété par frame
+        M.GapStep(cf)                                               -- [PATCH morph-ecart]
         for i = #M.Models, 1, -1 do
             local model = M.Models[i]
             local rec = M.Parts[model]
             local part, rigid = rec and rec.Root, rec and rec.Rigid
+            if rec and M.GrabSet[model] and M.GrabWatch(i, model, rec, part, now) then continue end   -- [PATCH morph-source-v2]
             if rigid and not rigid.Parent then
                 rec.Rigid, rigid = nil, nil
             elseif rigid and rigid.Attachment1 then                -- encore soudé à la main : on le libère en local
@@ -65528,6 +65778,7 @@ Feature("Morph Sphere", function(F)
                 local off = M.Offsets[rec.Slot]
                 if off then
                     local tcf = M.ToyTarget(rec, cf, off)                  -- [PATCH morph-stash] sphère, ou grille de stockage en mode Stash
+                    if rec.Push then tcf = tcf + cf:VectorToWorldSpace(rec.Push) end   -- [PATCH morph-ecart]
                     local fly = rec.Fly                                    -- [PATCH plot-feed] toy qui arrive : il glisse de sa place dans le plot jusqu'à son emplacement sur la sphère
                     if fly and now - fly.T >= fly.Dur then rec.Fly, fly = nil, nil end
                     if fly then
@@ -65878,12 +66129,6 @@ Feature("Morph Sphere", function(F)
             end
         end)
     end
-    function M.BuildResumeUI(block, shape)
-        local flag = (shape == "Sphere" and "morph.") or (shape == "Cube" and "morph.cube_") or (shape == "Snake" and "morph.snake_") or (shape == "Spider" and "morph.spider_") or "morph.car_"
-        block:CreateToggle({ Keybind = false, Name = "Relancer après respawn", Icon = "rotate-ccw", Default = true, Flag = flag .. "resume",
-            Tooltip = "Si tu meurs ou que tu reset pendant que ce morph est actif, il se relance tout seul environ 2 s après ton retour. S'arrête après 3 morts en 1 minute.",
-            Callback = function(v) M.ResumeCfg[shape] = v and true or false end })
-    end
 
     local function Start()
         local char, root, hum = Char()
@@ -65923,14 +66168,14 @@ Feature("Morph Sphere", function(F)
         -- le « corps » : boule invisible locale (physique réelle). CanQuery coupé : ni la caméra ni les raycasts ne la voient
         local core = Instance.new("Part")
         core.Name = "_MorphSphereCore"
-        core.Shape = (M.Shape ~= "Sphere" and M.Shape ~= "Snake" and M.Shape ~= "Spider") and Enum.PartType.Block or Enum.PartType.Ball       -- [PATCH morph-cube]
+        core.Shape = (M.Shape == "Car" or M.IsCube()) and Enum.PartType.Block or Enum.PartType.Ball       -- [PATCH sphere-modeles]
         core.Size = (M.Shape == "Car" and M.CarCore) or Vector3.new(radius * 2, radius * 2, radius * 2)       -- [PATCH morph-car]
         core.Transparency = 1
         core.Anchored = false
         core.CanCollide, core.CanQuery, core.CanTouch = true, false, false
         core.CastShadow = false
         if PSolid.Active() then core.CollisionGroup = "INV_PlotMe" end       -- [PATCH plot-solid]
-        core.CustomPhysicalProperties = (M.Shape == "Car") and PhysicalProperties.new(M.Weight, 0.1, 0, 100, 1) or PhysicalProperties.new(M.Weight, M.Shape == "Cube" and 0.3 or 1.6, 0.05, 100, 1)
+        core.CustomPhysicalProperties = (M.Shape == "Car") and PhysicalProperties.new(M.Weight, 0.1, 0, 100, 1) or PhysicalProperties.new(M.Weight, M.IsCube() and 0.3 or 1.6, 0.05, 100, 1)
         core.CFrame = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
         core.Parent = Workspace
         _TrackPart(core)
@@ -65954,7 +66199,7 @@ Feature("Morph Sphere", function(F)
         }
         pcall(function()
             LP.CameraMode = Enum.CameraMode.Classic
-            local minZ = M.CamDist > 0 and M.CamDist or ((M.Shape == "Car") and (math.max(M.CarLen, M.CarWid) * 0.8 + 6) or (radius * (M.Shape == "Cube" and 1.9 or 1.6) + 4))
+            local minZ = M.CamDist > 0 and M.CamDist or ((M.Shape == "Car") and (math.max(M.CarLen, M.CarWid) * 0.8 + 6) or (((M.Shape == "Sphere" and M.Hull and not M.IsCube() and M.Hull.Out) or radius) * (M.IsCube() and 1.9 or 1.6) + 4))
             if M.Shape == "Snake" and M.CamDist <= 0 then minZ = math.max(minZ, 16) end   -- [PATCH morph-serpent]
             if M.Shape == "Spider" and M.CamDist <= 0 and M.SpiderGeo then minZ = math.max(16, M.SpiderGeo.Reach * 2 + M.SpiderGeo.H) end
             LP.CameraMaxZoomDistance = math.max(M.Saved.MaxZ, minZ + 60)
@@ -66017,7 +66262,7 @@ Feature("Morph Sphere", function(F)
             Say("Araignée activée : ZQSD / WASD = marcher · Espace = sauter · Ctrl = boost · Shift = frein.", "Success", 4)
         elseif M.Shape == "Snake" then
             Say("Serpent activé : ZQSD / WASD = ramper · Espace = sauter · Ctrl = boost · Shift = frein.", "Success", 4)
-        elseif M.Shape == "Cube" then
+        elseif M.IsCube() then
             Say(M.CubeMode == "Tumble" and "Cube activé (Tumble) : ZQSD / WASD = basculer d'arête en arête · Espace = sauter · Ctrl = boost." or "Cube activé (Slide) : ZQSD / WASD = glisser · Espace = sauter · Ctrl = boost · Shift = frein.", "Success", 4)
         elseif M.Shape == "Car" then
             Say(M.CarMode == "Camera" and "Voiture activée (Camera) : ZQSD / WASD = aller vers où tu regardes · Ctrl = boost · Shift = frein." or "Voiture activée : W/S = avancer / reculer · A/D = tourner · Ctrl = boost · Shift = frein.", "Success", 4)
@@ -66349,6 +66594,7 @@ Feature("Morph Sphere", function(F)
         S.Stop()
         return IsPartOwner(part)
     end
+    M.SilentOwn = SilentOwn   -- [PATCH morph-source-v2] « Auto Retake »
     -- [PATCH plot-feed] AdoptPlotToys ne prend PLUS les toys d'un coup (avant : 120 prises à la suite, les premières se perdaient pendant qu'on prenait les suivantes,
     -- puis la sphère détruisait les toys « perdus ») : elle prépare seulement la liste (le plus proche d'abord). Le convoi (M.FeedRun) les ramène ensuite un par un.
     M.FeedDelay, M.Feeding, M.FeedList, M.FeedToken = 0.13, false, {}, 0
@@ -66453,7 +66699,7 @@ Feature("Morph Sphere", function(F)
         end)
         if M.FeedToken == token then M.Feeding = false end                             -- le spawn de SpawnMissing peut compléter ce qui manque
         if not okc then warn("[Morph Sphere] convoi : " .. tostring(err)) end
-        if live() then
+        if live() and not M.GrabQuiet then
             local n = #M.Models
             Say(M.GrabMode and (n .. " toys dans le morph.") or ("%d / %d toys ramenés dans la sphère"):format(n, M.Count) .. (n < M.Count and (" · " .. (M.Count - n) .. " seront spawnés.") or "."),
                 (M.GrabMode or n >= M.Count) and "Success" or "Warning", 5)
@@ -66560,14 +66806,15 @@ Feature("Morph Sphere", function(F)
     -- ---------------- interface ----------------
     -- [PATCH morph-layout] rangement : GAUCHE-haut = forme / taille · DROITE-haut = contrôles · en BAS : « Plot & Stash » (gauche) et « Sphere Misc » (droite) = les trucs divers
     M.UI = {}   -- [PATCH sphere-facile]
-    local Block = Tab:CreateBlock({ Name = "Sphere Morph", Side = "Left" })
+    local Block, Block2
     do
-        local box = Tab:CreateBlock({ Name = "Forme", Side = "Left" }):CreateTabbox({ Tabs = { "Forme", "Détails" }, Icons = { "globe", "sliders-horizontal" } })
-        M.UI.Shape, M.UI.More = box["Forme"], box["Détails"]
+        local box = Tab:CreateBlock({ Name = "Sphere Morph", Side = "Left" }):CreateTabbox({ Tabs = { "Sphère", "Settings", "Source" }, Icons = { "globe", "sliders-horizontal", "package" } })
+        Block, Block2 = box["Sphère"], box["Source"]
+        M.UI.Shape, M.UI.More = box["Settings"], box["Settings"]
         box = Tab:CreateBlock({ Name = "Sphere Controls", Side = "Right" }):CreateTabbox({ Tabs = { "Rouler", "Voler", "Murs" }, Icons = { "gauge", "plane", "brick-wall" } })
         M.UI.Roll, M.UI.Air, M.UI.Wall = box["Rouler"], box["Voler"], box["Murs"]
     end
-    local Block2 = Tab:CreateBlock({ Name = "Source des toys", Side = "Left" })
+
     local Misc = Tab:CreateBlock({ Name = "Absorber", Side = "Right" })
     -- un réglage de la sphère ne doit pas écraser celui du cube / de la voiture quand ils sont actifs
     function M.SphereSet(key, v)
@@ -66589,17 +66836,25 @@ Feature("Morph Sphere", function(F)
             Reconfigure()
         end
     end
+    function M.ApplyCount()                                  -- [PATCH sphere-modeles] Boule : 1 toy par face
+        if M.SphereSet("CountReq", (M.Model == "Boule") and M.Faces or M.ToyTotal) then Reconfigure() end
+    end
     function M.SphereStyle(c)   -- règle tout d'un coup, puis reconstruit la sphère une seule fois
         local U = M.UI
         M.StyleLock = true
         M.SphereSetToy(c.Toy)
-        M.Layout, M.Irreg, M.Transparency = c.Layout, c.Irreg or 0, 0
-        M.SphereSet("CountReq", c.Count)
+        M.Model, M.Transparency = c.Model, 0
+        if c.Count then
+            if c.Model == "Boule" then M.Faces = c.Count else M.ToyTotal = c.Count end
+        end
+        M.ApplyCount()
         M.SphereSet("SizePct", 100)
         M.SphereSet("RadiusOverride", 0)
-        for el, v in pairs({ [U.toy] = c.Toy, [U.count] = c.Count, [U.layout] = c.Layout, [U.size] = 100, [U.radius] = 0, [U.irreg] = c.Irreg or 0, [U.alpha] = 0 }) do
-            pcall(function() el:Set(v) end)
-        end
+        pcall(function() U.layout:Set(c.Model) end)
+        if c.Count then pcall(function() (c.Model == "Boule" and U.faces or U.count):Set(c.Count) end) end
+        pcall(function() U.size:Set(100) end)
+        pcall(function() U.radius:Set(0) end)
+        pcall(function() U.alpha:Set(0) end)
         M.StyleLock = false
         ApplyTransparency()
         Reconfigure()
@@ -66628,45 +66883,48 @@ Feature("Morph Sphere", function(F)
                 Stop(false)
             end
         end })
-    M.BuildResumeUI(Block, "Sphere")
     Block:CreateButtonRow({
-        { Name = "Boule pleine", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Layout = "Mosaic", Count = 120 }) end },
-        { Name = "Solide 30", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Layout = "Sphere", Count = 30 }) end },
+        { Name = "Boule", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Model = "Boule", Count = 30 }) end },
+        { Name = "Cube", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Model = "Cube" }) end },
+        { Name = "Diamant", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Model = "Diamant", Count = 24 }) end },
     })
     Block:CreateButtonRow({
-        { Name = "Gyroscope", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Layout = "Rings", Count = 39 }) end },
-        { Name = "Rocher", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Layout = "Mosaic", Count = 120, Irreg = 18 }) end },
-        { Name = "Mini", Callback = function() M.SphereStyle({ Toy = "FoodCoconut", Layout = "Sphere", Count = 30 }) end },
+        { Name = "Étoile", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Model = "Étoile", Count = 36 }) end },
+        { Name = "Gyroscope", Callback = function() M.SphereStyle({ Toy = "PalletLightBrown", Model = "Gyroscope", Count = 39 }) end },
+        { Name = "Mini", Callback = function() M.SphereStyle({ Toy = "FoodCoconut", Model = "Boule", Count = 30 }) end },
     })
     -- [PATCH morph-per-tab] « On Stop » : voir M.BuildStash (un par sous-onglet)
-    M.UI.toy = M.UI.Shape:CreateDropdown({ Name = "Toy", Icon = "toy-brick", Multi = false, Search = false, Flag = "morph.toy",
-        Items = {
-            { Name = "FoodCoconut", Icon = "rbxassetid://133875991045577" }, { Name = "PalletLightBrown", Icon = "rbxassetid://72414557626355" },
-            { Name = "GlassBoxGray", Icon = "rbxassetid://136822712648110" }, { Name = "FoodDonut", Icon = "rbxassetid://121685717166327" }, { Name = "FoodHamburger", Icon = "rbxassetid://107005089698340" },
-        },
-        Default = "PalletLightBrown",
-        Tooltip = "Toy qui forme la sphère : FoodCoconut = petite sphère, PalletLightBrown = grande sphère (rayon calculé d'après la taille réelle du toy).",
+    M.UI.layout = M.UI.Shape:CreateDropdown({ Name = "Modèle", Icon = "shapes", Multi = false, Search = false, Flag = "morph.model",
+        Items = { { Name = "Boule", Icon = "circle-dot" }, { Name = "Cube", Icon = "box" }, { Name = "Diamant", Icon = "gem" }, { Name = "Étoile", Icon = "star" }, { Name = "Gyroscope", Icon = "orbit" } },
+        Default = "Boule",
+        Tooltip = "Forme de tes toys. Le Cube avance en basculant face après face ; les autres roulent comme une boule.",
         Callback = function(v)
             if type(v) == "table" then v = v[1] or next(v) end
-            v = tostring(v or "FoodCoconut")
-            M.SphereSetToy(v)
+            M.Model = tostring(v or "Boule")
+            M.ApplyCount()
         end })
-    M.UI.count = M.UI.Shape:CreateSlider({ Name = "Toy Count", Icon = "toy-brick", Min = 8, Max = 120, Default = 30, Step = 1, Flag = "morph.count",
-        Tooltip = "Nombre de toys dans la sphère (plus il y en a, plus la sphère est pleine et grande). 120 maximum.",
-        Callback = function(v) if M.SphereSet("CountReq", math.floor(tonumber(v) or 30)) then M.Count = M.CountReq Reconfigure() end end })
-    M.UI.layout = M.UI.Shape:CreateDropdown({ Name = "Layout", Icon = "layout-grid", Multi = false, Search = false, Flag = "morph.layout",
-        Items = { { Name = "Sphere", Icon = "circle-dot" }, { Name = "Mosaic", Icon = "layout-grid" }, { Name = "Rings", Icon = "orbit" } },
-        Default = "Mosaic",
-        Tooltip = "Rings = gyroscope (3 anneaux croisés). Sphere = facettes classiques. Mosaic = pallets posés au hasard sur la sphère, bord à bord, SANS trou (Toy = PalletLightBrown). « Toy Count » devient le nombre MAXIMUM : le rayon est calculé pour que la sphère soit pleine, le nombre réel de pallets peut être un peu plus bas.",
+    M.UI.Shape:CreateToggle({ ShowIf = { Item = M.UI.layout, In = { "Boule", "Diamant", "Étoile" } }, Keybind = false, Name = "Rouler sur les faces", Icon = "hexagon", Default = true, Flag = "morph.faceroll",
+        Tooltip = "Activé = la forme bascule d'une partie plate à l'autre et se pose à plat à l'arrêt. Coupé = elle roule comme une boule lisse (nécessaire pour Wall Roll).",
+        Callback = function(on) M.FaceRoll = on and true or false M.CubeFlip = nil Reconfigure() end })
+    M.UI.faces = M.UI.Shape:CreateSlider({ ShowIf = { Item = M.UI.layout, In = { "Boule" } }, Name = "Nombre de faces", Icon = "hexagon", Min = 4, Max = 120, Default = 30, Step = 1, Flag = "morph.faces",
+        Tooltip = "1 toy = 1 face. Formes régulières avec une pallet : 4, 6, 8, 12, 20 et 30. 39 maximum hors de ton plot, 120 dedans.",
+        Callback = function(v) M.Faces = math.floor(tonumber(v) or 30) M.ApplyCount() end })
+    M.UI.count = M.UI.Shape:CreateSlider({ ShowIf = { Item = M.UI.layout, In = { "Diamant", "Étoile", "Gyroscope" } }, Name = "Toy Count", Icon = "toy-brick", Min = 8, Max = 120, Default = 30, Step = 1, Flag = "morph.count",
+        Tooltip = "Nombre de toys (39 maximum hors de ton plot). Diamant : arrondi à 8, 24, 48, 80 ou 120.",
+        Callback = function(v) M.ToyTotal = math.floor(tonumber(v) or 30) M.ApplyCount() end })
+    M.UI.Shape:CreateSlider({ ShowIf = { Item = M.UI.layout, In = { "Cube" } }, Name = "Toys par face (grille)", Icon = "grid-3x3", Min = 1, Max = 4, Default = 2, Step = 1, Flag = "morph.grid",
+        Tooltip = "Grille g x g sur chacune des 6 faces : 6, 24, 54 ou 96 toys. Hors de ton plot : 2 x 2 maximum.",
+        Callback = function(v) M.CubeGrid = math.clamp(math.floor(tonumber(v) or 2), 1, 4) Reconfigure() end })
+    M.UI.Shape:CreateDropdown({ ShowIf = { Item = M.UI.layout, In = { "Cube" } }, Name = "Déplacement du cube", Icon = "rotate-3d", Multi = false, Search = false, Flag = "morph.cubemove",
+        Items = { { Name = "Bascule", Icon = "rotate-3d" }, { Name = "Glisse", Icon = "arrow-down-right" } },
+        Default = "Bascule",
+        Tooltip = "Bascule = le cube avance d'arête en arête, 90° à la fois. Glisse = il glisse à plat et pivote vers ta direction.",
         Callback = function(v)
             if type(v) == "table" then v = v[1] or next(v) end
-            M.Layout = (tostring(v) == "Mosaic") and "Mosaic" or (tostring(v) == "Rings" and "Rings") or "Sphere"
-            if M.On then
-                Reconfigure()
-                if M.Layout == "Mosaic" then Say(string.format("Mosaic : %d pallets · rayon %.1f studs.", M.Count, M.Radius), "Info", 3) end
-            end
+            M.CubeMode = (tostring(v) == "Glisse") and "Slide" or "Tumble"
+            M.CubeFlip = nil
         end })
-    M.UI.More:CreateDropdown({ Name = "Facing (Mosaic)", ShowIf = { Item = M.UI.layout, In = { "Mosaic", "Rings" } }, Icon = "eye", Multi = false, Search = false, Flag = "morph.facing",
+    M.UI.More:CreateDropdown({ Name = "Facing", ShowIf = { Item = M.UI.layout, In = { "Gyroscope" } }, Icon = "eye", Multi = false, Search = false, Flag = "morph.facing",
         Items = { { Name = "Inward", Icon = "shrink" }, { Name = "Outward", Icon = "expand" } },
         Default = "Inward",
         Tooltip = "Inward = chaque pallet regarde le centre de la sphère (vers toi). Outward = chaque pallet regarde vers l'extérieur. Si le mauvais côté du pallet est tourné, passe sur l'autre choix.",
@@ -66675,25 +66933,19 @@ Feature("Morph Sphere", function(F)
             M.Facing = (tostring(v) == "Outward") and "Outward" or "Inward"
             Reconfigure()
         end })
-    M.UI.irreg = M.UI.More:CreateSlider({ ShowIf = { Item = M.UI.layout, In = { "Mosaic" } }, Name = "Irregularity (Mosaic)", Icon = "waves-arrow-up", Min = 0, Max = 30, Default = 0, Step = 1, Suffix = " %", Flag = "morph.irreg",
-        Tooltip = "0 % = sphère parfaitement ronde, pallets bien alignés. Plus haut = sphère bosselée, pallets légèrement décalés / tournés / inclinés (comme les pavés de l'image). Le chevauchement augmente tout seul : toujours aucun trou.",
-        Callback = function(v) M.Irreg = tonumber(v) or 0 Reconfigure() end })
-    M.UI.More:CreateButton({ ShowIf = { Item = M.UI.layout, In = { "Mosaic" } }, Name = "Reshuffle Mosaic", Icon = "shuffle", Cooldown = 0, Flag = "morph.reshuffle",
-        Tooltip = "Nouveau tirage au hasard : autre répartition des pallets, autres bosses, autres rotations.",
-        Callback = function() M.Seed = (M.Seed % 100000) + 1 + math.random(1, 9999) Reconfigure() Say("Nouveau tirage de la mosaïque.", "Info", 2) end })
-    M.UI.size = M.UI.Shape:CreateSlider({ ShowIf = { Item = M.UI.layout, In = { "Sphere", "Rings" } }, Name = "Sphere Size", Icon = "circle-dot", Min = 50, Max = 300, Default = 100, Step = 5, Suffix = " %", Flag = "morph.size",
+    M.UI.size = M.UI.Shape:CreateSlider({ ShowIf = { Item = M.UI.layout, In = { "Boule", "Diamant", "Étoile", "Gyroscope" } }, Name = "Sphere Size", Icon = "circle-dot", Min = 50, Max = 300, Default = 100, Step = 5, Suffix = " %", Flag = "morph.size",
         Tooltip = "Agrandit / rétrécit la sphère par rapport au rayon automatique (100 % = les toys se touchent presque).",
         Callback = function(v) if M.SphereSet("SizePct", tonumber(v) or 100) then Reconfigure() end end })
     M.UI.radius = M.UI.Shape:CreateSlider({ Name = "Radius Override", Icon = "radius", Min = 0, Max = 30, Default = 0, Step = 0.5, Flag = "morph.radius",
         Tooltip = "Rayon fixe en studs (0 = automatique). Minimum réel : 3,5 studs.",
         Callback = function(v) if M.SphereSet("RadiusOverride", tonumber(v) or 0) then Reconfigure() end end })
     -- [PATCH morph-simplify] retiré de l'interface (valeur par défaut gardée) : Smooth Replication
-    M.UI.alpha = Block:CreateSlider({ Name = "Toy Transparency", Icon = "toy-brick", Min = 0, Max = 95, Default = 40, Step = 5, Suffix = " %", Flag = "morph.transparency",
+    M.UI.alpha = M.UI.More:CreateSlider({ Name = "Toy Transparency", Icon = "toy-brick", Min = 0, Max = 95, Default = 40, Step = 5, Suffix = " %", Flag = "morph.transparency",
         Tooltip = "Transparence des toys CHEZ TOI seulement (les autres les voient normalement). Utile pour te voir à l'intérieur.",
         Callback = function(v) M.Transparency = (tonumber(v) or 40) / 100 ApplyTransparency() end })
     -- [PATCH morph-simplify] retiré de l'interface (valeur par défaut gardée) : Seat Mode
     -- [PATCH morph-simplify] retiré de l'interface (valeur par défaut gardée) : Seat Height
-    M.UI.Shape:CreateButton({ Name = "Respawn Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.respawn",
+    Block:CreateButton({ Name = "Respawn Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.respawn",
         Tooltip = "Détruit tous les toys de la sphère et en refait apparaître de nouveaux (si certains sont perdus ou mal placés).",
         Callback = function()
             if not M.On then Say("Active d'abord Sphere Morph.", "Warning", 2) return end
@@ -66765,17 +67017,21 @@ Feature("Morph Sphere", function(F)
         local MAP_FOLDERS = { "Balloons", "Cave", "Cubes", "Drawers", "Farm", "Food", "Furniture", "Glass Boxes", "Ladders",
             "Large Animals", "Lincoln Planks", "Music", "NOT New", "Other", "Pallets", "Robloxians", "Rollers" }
         -- toys libres de la source, le plus proche d'abord ; nil si la source est introuvable
-        function M.GrabList(source, range)
-            local roots = {}
-            if source == "Inventory" then roots[1] = Workspace:FindFirstChild(LP.Name .. "SpawnedInToys")
-            elseif source == "Plot" then roots[1] = OwnPlotFolder()
-            else
+        function M.GrabList(cfg)
+            local source = cfg.Source
+            local roots = {}                                   -- { dossier, rayon }
+            local function Add(folder, range) if folder then roots[#roots + 1] = { F = folder, R = range } end end
+            if source == "Map" then
                 for _, c in ipairs(Workspace:GetChildren()) do
-                    if c.Name:sub(-13) == "SpawnedInToys" or c.Name == "PlotItems" or table.find(MAP_FOLDERS, c.Name) then roots[#roots + 1] = c end
+                    if c.Name:sub(-13) == "SpawnedInToys" or c.Name == "PlotItems" or table.find(MAP_FOLDERS, c.Name) then Add(c, cfg.MapRange) end
                 end
+            else
+                if source == "Inventory" or source == "Inventory + Plot" then Add(Workspace:FindFirstChild(LP.Name .. "SpawnedInToys"), cfg.InvRange) end
+                if source == "Plot" or source == "Inventory + Plot" then Add(OwnPlotFolder(), cfg.PlotRange) end
             end
             local _, me = Char()
             if not (me and roots[1]) then return nil end
+            local range = 0
             local sh = _G.INVINCIBLE_Shared or {}
             local out, seen = {}, {}
             local function Visit(m, depth)
@@ -66785,6 +67041,7 @@ Feature("Morph Sphere", function(F)
                 end
                 if not m:IsA("Model") or seen[m] or M.Parts[m] or m.Name:find("RSC", 1, true) or (M.IsSnakeHead and M.IsSnakeHead(m)) then return end
                 seen[m] = true
+                if (M.GrabBan[m] or 0) > os.clock() then return end     -- lâché récemment : pas repris tout seul
                 if sh.AntiKickToy == m or (sh.AntiKickToys and sh.AntiKickToys[m]) then return end   -- jamais un anti-kick
                 local p = m:FindFirstChild("SoundPart") or m.PrimaryPart
                 if not (p and p:IsA("BasePart") and not p.Anchored) then
@@ -66798,11 +67055,12 @@ Feature("Morph Sphere", function(F)
                 -- soudé ailleurs (tenu, collé) ou déjà dans Toys Aura : on n'y touche pas
                 if part.Anchored or not part:IsDescendantOf(m) or part:FindFirstChild("INV_ToyAuraAtt") then return end
                 local d = (part.Position - me.Position).Magnitude
-                if source == "Map" and d > range then return end
+                if d > range then return end
                 out[#out + 1] = { M = m, P = part, D = d }
             end
             for _, r in ipairs(roots) do
-                for _, c in ipairs(r:GetChildren()) do Visit(c, 1) end
+                range = r.R
+                for _, c in ipairs(r.F:GetChildren()) do Visit(c, 1) end
             end
             table.sort(out, function(a, b) return a.D < b.D end)
             return out
@@ -66851,7 +67109,20 @@ Feature("Morph Sphere", function(F)
             end
         end
 
-        local function Run(shape, cfg)
+        -- Aura : seulement les toys à « Aura Radius » du centre du morph
+        local function ListFor(cfg, opts)
+            local list = opts.list or M.GrabList(cfg)
+            if not (opts.aura and list) then return list end
+            local core, out = M.Core, {}
+            if not (core and core.Parent) then return out end
+            for _, e in ipairs(list) do
+                local d = (e.P.Position - core.Position).Magnitude
+                if cfg.AuraRadius > 0 and d <= cfg.AuraRadius then out[#out + 1] = e end
+            end
+            return out
+        end
+
+        local function Run(shape, cfg, opts)
             local info = M.ShapeInfo[shape]
             local sh = _G.INVINCIBLE_Shared
             if sh.AntiKickRequest then                              -- 1) anti-kick d'abord
@@ -66881,11 +67152,12 @@ Feature("Morph Sphere", function(F)
             end
             if not (M.On and M.Shape == shape) then return end
             M.GrabMode = true
-            local list = M.GrabList(cfg.Source, cfg.Range)          -- relue : l'anti-kick est maintenant exclu
-            if not list or #list == 0 then Say("Aucun toy libre à prendre.", "Warning", 4) return end
+            local list = ListFor(cfg, opts)                         -- relue : l'anti-kick est maintenant exclu
+            if not list or #list == 0 then if not opts.quiet then Say("Aucun toy libre à prendre.", "Warning", 4) end return end
             local have = #M.Models
-            local want = math.min(have + #list, M.Cap)
-            if want <= have then Say("Limite de " .. M.Cap .. " toys atteinte.", "Warning", 4) return end
+            local cap = M.GrabCap(cfg)
+            local want = math.min(have + #list, cap)
+            if want <= have then if not opts.quiet then Say("Limite de " .. cap .. " toys atteinte.", "Warning", 4) end return end
             if shape == "Sphere" and not M.GrabSaved then M.GrabSaved = { CountReq = M.CountReq, Toy = M.Toy } end
             if have == 0 then                                       -- le type le plus nombreux donne la taille de la forme
                 local names, best, bn = {}, nil, 0
@@ -66909,155 +67181,192 @@ Feature("Morph Sphere", function(F)
             local free = math.max(M.Count - have, 0)
             local left = #list - math.min(free, #list)
             if cfg.Source ~= "Inventory" then M.PlotNoclip() end
-            Say(math.min(free, #list) .. " toy(s) à prendre (" .. cfg.Source .. ")" .. (left > 0 and (" · " .. left .. " sans place") or "") .. ".", "Info", 4)
+            if not opts.quiet then Say(math.min(free, #list) .. " toy(s) à prendre (" .. cfg.Source .. ")" .. (left > 0 and (" · " .. left .. " sans place") or "") .. ".", "Info", 4) end
+            if cfg.LimitOn then                                     -- « Limit Toys » : jamais plus que la limite
+                for i = #list, want - have + 1, -1 do list[i] = nil end
+            end
+            local asked = table.clone(list)
+            M.GrabQuiet = opts.quiet
             M.FeedList, M.FeedSpeed = list, M.PlotCfg[shape].FeedSpeed
             M.FeedToken = (M.FeedToken or 0) + 1
             M.Feeding = true
             M.FeedRun(M.PrepGen, M.FeedToken)                       -- 3) les toys arrivent un par un
+            M.GrabQuiet = nil
+            if opts.quiet then                                       -- Aura : un toy imprenable n'est pas redemandé en boucle
+                for _, e in ipairs(asked) do
+                    if not M.Parts[e.M] then M.GrabBan[e.M] = os.clock() + 20 end
+                end
+            end
         end
 
-        function M.GrabAll(shape)
+        M.GrabBan = setmetatable({}, { __mode = "k" })
+
+        function M.GrabCap(cfg) return cfg.LimitOn and math.min(cfg.Limit, M.Cap) or M.Cap end
+
+        -- opts.quiet = appel automatique (Aura / Click) : pas de notification ; opts.list = toys précis
+        function M.GrabAll(shape, opts)
+            opts = opts or {}
             local cfg = M.GrabCfg[shape]
-            if M.GrabBusy or M.Feeding or M.PlotRun then Say("Des toys sont déjà en train d'arriver.", "Warning", 3) return end
-            if M.On and M.Shape ~= shape then Say("Coupe d'abord l'autre morph.", "Warning", 3) return end
-            if M.Stash then Say("Éteins d'abord « Mettre les toys en réserve ».", "Warning", 3) return end
-            local list = M.GrabList(cfg.Source, cfg.Range)
-            if not list or #list == 0 then
-                Say(cfg.Source == "Plot" and "Aucun toy libre dans ton plot." or cfg.Source == "Inventory" and "Aucun toy sorti de ton inventaire." or "Aucun toy libre dans « Map Range ».", "Warning", 4)
-                return
-            end
+            local function Warn(t) if not opts.quiet then Say(t, "Warning", 4) end end
+            if M.GrabBusy or M.Feeding or M.PlotRun then return Warn("Des toys sont déjà en train d'arriver.") end
+            if M.On and M.Shape ~= shape then return Warn("Coupe d'abord l'autre morph.") end
+            local list = ListFor(cfg, opts)
+            if not list or #list == 0 then return Warn("Aucun toy libre dans « " .. cfg.Source .. " » à cette distance.") end
             M.GrabBusy = true
             task.spawn(function()
-                local ok, err = pcall(Run, shape, cfg)
-                M.GrabBusy = false
+                local ok, err = pcall(Run, shape, cfg, opts)
+                M.GrabBusy, M.GrabQuiet = false, nil
                 if not ok then M.Feeding = false warn("[Morph Grab All] " .. tostring(err)) end
                 if not M.On then M.GrabEnd() end
             end)
         end
-    end
 
-    function M.BuildStash(block, shape)
-        local info = SHAPE_INFO[shape]
-        local sc = M.StashCfg[shape]
-        local pc = M.PlotCfg[shape]
-        local lname = info.Label:lower()
-        -- [PATCH plot-clair] 2 onglets : « Mon plot » (utiliser ses toys posés) et « Réserve » (préparer les toys à part, puis former)
-        local stashTG, presetDD
-        local box = block:CreateTabbox({ Tabs = { "Grab", "Mon plot", "Réserve" }, Icons = { "hand-grab", "land-plot", "package" } })
-        local Plot, Keep = box["Mon plot"], box["Réserve"]
-        local Grab, gc = box["Grab"], { Source = "Plot", Range = 150 }   -- [PATCH morph-graball]
-        M.GrabCfg[shape] = gc
-        local srcDD = Grab:CreateDropdown({ Name = "Toy Source", Icon = "package", Multi = false, Search = false, Flag = info.Flag .. "source", Default = "Plot",
-            Items = { { Name = "Plot", Icon = "land-plot" }, { Name = "Inventory", Icon = "package" }, { Name = "Map", Icon = "map" } },
-            Tooltip = "Plot = les toys de ton plot. Inventory = les toys sortis de ton inventaire. Map = tous les toys (joueurs, plots, map) dans « Map Range ».",
-            Callback = function(v)
-                if type(v) == "table" then v = v[1] or next(v) end
-                gc.Source = (v == "Inventory" or v == "Map") and v or "Plot"
-            end })
-        Grab:CreateSlider({ Name = "Map Range", Icon = "radius", Min = 30, Max = 2000, Default = 150, Step = 10, Suffix = " st", Flag = info.Flag .. "maprange",
-            ShowIf = { Item = srcDD, In = { "Map" } }, Tooltip = "Source « Map » : distance max (autour de toi) des toys à prendre.",
-            Callback = function(v) gc.Range = tonumber(v) or 150 end })
-        Grab:CreateButton({ Name = "Grab All Toys", Icon = "hand-grab", Cooldown = 0, Flag = info.Flag .. "graball",
-            Tooltip = "Colle l'anti-kick shuriken sur toi, puis forme le morph avec tous les toys libres de la source (120 max). À l'arrêt ils retournent à leur place.",
-            Callback = function() M.GrabAll(shape) end })
-        Plot:CreateButton({ Name = "Former avec les toys de mon plot", Icon = "globe", Cooldown = 0, Flag = info.Flag .. "plot" .. lname,
-            Tooltip = "Tous les toys posés dans ton plot volent vers toi et forment le morph (sans la limite de 39). Tu ne bouges pas. Pour arrêter, coupe le morph avec son interrupteur.",
-            Callback = function()
-                if M.On or M.PlotRun then Say("Coupe d'abord le morph en cours.", "Warning", 3) return end
-                M.PlotShape = shape
-                M.FeedSpeed, M.LoadSlot = pc.FeedSpeed, pc.LoadSlot
-                M.PlotNoclip()                                          -- [PATCH plot-notp] 1re chose : Noclip Barrier ON
-                M.PlotRun = true
-                pcall(function() info.Toggle():Set(true) end)           -- le callback du toggle lance M.PlotStart()
-                task.delay(0.6, _CL("Morph " .. info.Label .. "@@L [delay] plot fallback", function()
-                    if not M.PlotRun then return end                    -- le toggle n'a pas déclenché son callback : on lance nous-mêmes
-                    local other = CamConflict(info.Cam)
-                    if other then M.PlotRun = false pcall(M.BarrierRelease) return CamDeny(info.Cam, other, info.Toggle) end
-                    CamSet(info.Cam, true)
-                    M.PlotStart()
-                end))
-            end })
-        Plot:CreateToggle({ Name = "Renvoyer au plot à l'arrêt", Icon = "undo-2", Default = false, Keybind = false, Flag = info.Flag .. "returnplot",
-            Tooltip = "Allumé : quand tu coupes le morph, les toys venus de ton plot retournent à leur place. Éteint : ils sont supprimés. (Les toys que le morph a fait apparaître sont toujours supprimés.)",
-            Callback = function(v)
-                local mode = v and "ReturnPlot" or "Destroy"
-                M.StopModeCfg[shape] = mode
-                if M.On and M.Shape == shape then M.StopMode = mode end
-            end })
-        Plot:CreateInput({ Name = "Numéro du slot", Icon = "bookmark", Default = "S1", Placeholder = "S1", Flag = info.Flag .. "loadslot",
-            Tooltip = "La sauvegarde de plot à charger avec le bouton ci-dessous (S1, S2…). Vide = le premier bouton « CHARGER » trouvé.",
-            Callback = function(v) pc.LoadSlot = tostring(v or "") M.LoadSlot = pc.LoadSlot end })
-        Plot:CreateButton({ Name = "Charger ce slot dans mon plot", Icon = "download", Cooldown = 0, Flag = info.Flag .. "loadplot",
-            Tooltip = "Appuie pour toi sur « CHARGER » dans ton plot : tu y vas, ça prend environ 5 s, puis tu reviens où tu étais.",
-            Callback = function()
-                if M.LoadBusy then Say("Chargement déjà en cours.", "Warning", 3) return end
-                M.LoadBusy = true
-                M.LoadSlot = pc.LoadSlot
-                task.spawn(_CL("Morph " .. info.Label .. "@@L [spawn] load plot", function()
-                    local okc, res = pcall(LoadFromSlot, M.PrepGen)
-                    M.LoadBusy = false
-                    if not okc then warn("[Morph " .. info.Label .. "] " .. tostring(res)) Say("Erreur pendant le chargement (voir la console).", "Warning", 5)
-                    elseif res then Say("Toys chargés dans ton plot.", "Success", 3) end
-                end))
-            end })
-        Plot:CreateSlider({ Name = "Vitesse d'arrivée des toys", Icon = "gauge", Min = 20, Max = 600, Default = 140, Step = 5, Suffix = " st/s", Flag = info.Flag .. "feedspeed",
-            Tooltip = "Petit = ils arrivent doucement. Grand = presque instantanément.",
-            Callback = function(v) pc.FeedSpeed = math.clamp(tonumber(v) or 140, 10, 2000) M.FeedSpeed = pc.FeedSpeed end })
+        -- retire le toy n° i du morph SANS le déplacer (un joueur le tient)
+        local function Drop(i, ban)
+            local m = M.Models[i]
+            local rec = M.Parts[m]
+            if rec then ClearMover(rec) end
+            if M.GrabSet[m] then M.GrabRestore(M.GrabSet[m]) end
+            M.GrabSet[m], M.Parts[m], M.GrabBan[m] = nil, nil, os.clock() + ban
+            table.remove(M.Models, i)
+        end
 
-        stashTG = Keep:CreateToggle({ Name = "Mettre les toys en réserve", Icon = "package", Default = false, Flag = info.Flag .. "stash",
-            Tooltip = "Allumé : les toys apparaissent dans ton plot puis attendent à l'endroit choisi. Éteint : ils viennent former le morph. Pas besoin d'être dans ton plot.",
-            Callback = function(v)
-                if v then
-                    if M.On and M.Shape ~= shape then
-                        Say("Coupe d'abord l'autre morph (" .. tostring(M.Shape) .. ").", "Warning", 4)
-                        task.defer(_CL("Morph " .. info.Label .. "@@L [defer] stash off", function() pcall(function() stashTG:Set(false) end) end))
+        -- « Let Go When Grabbed » + « Auto Retake » : appelé par la boucle du morph pour chaque toy pris. true = retiré.
+        function M.GrabWatch(i, model, rec, part, now)
+            local cfg = M.GrabCfg[M.Shape or "Sphere"]
+            if not (cfg and part and part.Parent and model.Parent) then return false end
+            if now - (rec.ChkT or 0) < 0.1 then return false end
+            rec.ChkT = now
+            local po = part:FindFirstChild("PartOwner") or model:FindFirstChild("PartOwner", true)
+            local owner = po and po:IsA("StringValue") and po.Value ~= "" and po.Value or nil
+            local root = part.AssemblyRootPart
+            local body = root and not root:IsDescendantOf(model) and root.Parent
+            local taken = (owner ~= nil and owner ~= LP.Name) or (body and body ~= LP.Character and body:FindFirstChildOfClass("Humanoid") ~= nil) or false
+            if taken and cfg.LetGo then Drop(i, 300) return true end
+            if not taken and IsPartOwner(part) then rec.GoneT = nil return false end
+            rec.GoneT = rec.GoneT or now
+            if now - rec.GoneT < 0.25 then return false end
+            if cfg.Source ~= "Plot" and cfg.Retake then
+                local _, me = Char()
+                if not rec.Retaking and me and M.SilentOwn and (taken or (me.Position - part.Position).Magnitude >= 30) then
+                    rec.Retaking = true
+                    task.spawn(function()
+                        pcall(M.SilentOwn, part, 0.75, true)
+                        task.wait(0.3)
+                        rec.Retaking = nil
+                    end)
+                end
+            elseif taken and now - rec.GoneT > 1.5 then
+                Drop(i, 30) return true
+            end
+            return false
+        end
+
+        -- « Limit Toys » : les toys en trop retournent à leur place
+        function M.GrabTrim(shape)
+            local cfg = M.GrabCfg[shape]
+            if not (cfg.LimitOn and M.On and M.GrabMode and M.Shape == shape) or #M.Models <= cfg.Limit then return end
+            while #M.Models > cfg.Limit do
+                local m = M.Models[#M.Models]
+                if M.Parts[m] then ClearMover(M.Parts[m]) end
+                DestroyToy(m)                                   -- toy pris : relâché, jamais détruit
+                M.Parts[m] = nil
+                table.remove(M.Models)
+            end
+            M.CountReq = cfg.Limit
+            Reconfigure()
+        end
+
+        -- Grab Type « Aura » (prend tout seul) et « Click » (le toy que tu attrapes puis lâches)
+        task.spawn(function()
+            local held, nextScan = nil, 0
+            while alive() do
+                task.wait(0.15)
+                local ok, err = pcall(function()
+                    local shape = M.On and (M.Shape or "Sphere") or nil
+                    local cfg = shape and M.GrabCfg[shape]
+                    if not cfg or cfg.Type == "None" then held = nil return end
+                    if M.GrabBusy or M.Feeding or M.PlotRun then return end
+                    if cfg.Type == "Aura" then
+                        if os.clock() < nextScan or #M.Models >= M.GrabCap(cfg) then return end
+                        nextScan = os.clock() + 1
+                        M.GrabAll(shape, { quiet = true, aura = true })
                         return
                     end
-                    local o = LP:FindFirstChild("InOwnedPlot")
-                    M.PlotSpoof = false
-                    if not (o and o.Value == true) then
-                        if not M.PlotAreaPos() then
-                            Say("Je ne trouve pas ton plot (as-tu une maison ?).", "Warning", 4)
-                            task.defer(_CL("Morph " .. info.Label .. "@@L [defer] stash off", function() pcall(function() stashTG:Set(false) end) end))
-                            return
-                        end
-                        M.PlotSpoof = true                                     -- pas dans ton plot : le serveur te voit dedans le temps du spawn, toi tu ne bouges pas
-                        Say("Tu n'es pas dans ton plot : le serveur te voit dedans pendant le spawn (rien ne bouge chez toi).", "Info", 4)
+                    local gp = Workspace:FindFirstChild("GrabParts")
+                    local g = gp and gp:FindFirstChild("GrabPart")
+                    local w = g and g:FindFirstChild("WeldConstraint")
+                    if w and w.Part1 then held = w.Part1 return end
+                    if not (held and not gp) then return end
+                    local part = held
+                    held = nil
+                    task.wait(0.2)
+                    for m in pairs(M.GrabBan) do
+                        if part:IsDescendantOf(m) then M.GrabBan[m] = nil end
                     end
-                    if sc.Preset == "Custom" and not sc.Custom then
-                        Say("Aucune position « Custom » enregistrée : position par défaut utilisée.", "Warning", 4)
+                    for _, e in ipairs(M.GrabList(cfg) or {}) do
+                        if part:IsDescendantOf(e.M) then M.GrabAll(shape, { quiet = true, list = { e } }) break end
                     end
-                    M.StashCF = StashResolve(shape)
-                    M.Stash, M.StashReady = true, false
-                    if not M.On then pcall(function() info.Toggle():Set(true) end) end
-                    Say("Stash : spawn des toys dans ton plot puis rangement…", "Info", 3)
-                elseif M.Stash and M.Shape == shape then
-                    M.Stash, M.StashReady, M.PlotSpoof = false, false, false
-                    Say("Toys remis en forme.", "Info", 3)
-                end
-            end })
-        M.StashResets[shape] = function() stashTG:Set(false) end
-        local PLACES = { ["Cachette automatique"] = "Create Forms Stash", ["Au-dessus de moi"] = "Above Me", ["Endroit enregistré"] = "Custom" }
-        presetDD = Keep:CreateDropdown({ Name = "Où les garder", Icon = "map-pin", Multi = false, Search = false, Flag = info.Flag .. "keepwhere",
-            Items = { { Name = "Cachette automatique", Icon = "map-pinned" }, { Name = "Au-dessus de moi", Icon = "arrow-up-to-line" }, { Name = "Endroit enregistré", Icon = "bookmark" } },
-            Default = "Cachette automatique",
-            Tooltip = "Cachette automatique = un coin fixe de la map. Au-dessus de moi = 60 studs en l'air. Endroit enregistré = celui du bouton ci-dessous.",
-            Callback = function(v)
-                if type(v) == "table" then v = v[1] or next(v) end
-                sc.Preset = PLACES[tostring(v)] or "Create Forms Stash"
-                if M.Stash and M.Shape == shape then M.StashCF = StashResolve(shape) end
-            end })
-        Keep:CreateButton({ Name = "Enregistrer l'endroit où je suis", Icon = "bookmark", Cooldown = 0, ShowIf = { Item = presetDD, In = { "Endroit enregistré" } },
-            Callback = function()
-                local _, root = Char()
-                if not root then return end
-                sc.Custom = CFrame.new(root.Position) * (root.CFrame - root.CFrame.Position)
-                sc.Preset = "Custom"
-                if M.Stash and M.Shape == shape then M.StashCF = sc.Custom end
-                Say("Endroit enregistré.", "Info", 3)
-            end })
+                end)
+                if not ok then warn("[Morph Grab] " .. tostring(err)) end
+            end
+        end)
     end
-    M.BuildStash(Block2, "Sphere")
+
+    -- [PATCH morph-source-v2] bloc « Source des toys » refait, sur le modèle de Toys Aura
+    function M.BuildStash(block, shape, main)
+        local info = SHAPE_INFO[shape]
+        local F = info.Flag
+        local gc = { Source = "Plot", Type = "None", MapRange = 150, PlotRange = 2000, InvRange = 2000,
+            Retake = true, LetGo = true, LimitOn = false, Limit = 100, AuraRadius = 31 }
+        M.GrabCfg[shape] = gc
+        local function Pick(v) if type(v) == "table" then v = v[1] or next(v) end return v end
+
+        local srcDD = block:CreateDropdown({ Name = "Toy Source", Icon = "package", Multi = false, Search = false, Flag = F .. "source", Default = "Plot",
+            Items = { { Name = "Map", Icon = "map" }, { Name = "Plot", Icon = "land-plot" }, { Name = "Inventory", Icon = "package" }, { Name = "Inventory + Plot", Icon = "layers" } },
+            Tooltip = "Map = tous les toys (joueurs, plots, map). Plot = ceux de ton plot. Inventory = ceux sortis de ton inventaire. Inventory + Plot = les deux.",
+            Callback = function(v) gc.Source = Pick(v) or "Plot" end })
+        local function Range(name, key, flag, default, shown)
+            block:CreateSlider({ Name = name, Icon = "radius", Min = 30, Max = 2000, Default = default, Step = 10, Suffix = " st", Flag = F .. flag,
+                ShowIf = { Item = srcDD, In = shown }, Tooltip = "Distance max (autour de toi) des toys à prendre dans cette source.",
+                Callback = function(v) gc[key] = tonumber(v) or default end })
+        end
+        Range("Map Range", "MapRange", "maprange", 150, { "Map" })
+        Range("Plot Range", "PlotRange", "plotrange", 2000, { "Plot", "Inventory + Plot" })
+        Range("Inventory Range", "InvRange", "invrange", 2000, { "Inventory", "Inventory + Plot" })
+
+        block:CreateSlider({ Name = "Écart mini entre toys", Icon = "ruler", Min = 0, Max = 6, Default = 2, Step = 0.5, Suffix = " st", Flag = F .. "mingap",   -- [PATCH morph-ecart]
+            Tooltip = "À partir de 10 toys, le jeu supprime ceux qui sont à environ 1 stud ou moins. 2 = marge de sécurité pendant les mouvements. 0 = désactivé.",
+            Callback = function(v)
+                M.GapCfg[shape] = tonumber(v) or 2
+                if M.On and M.Shape == shape then Reconfigure() end
+            end })
+
+        local host = main or block
+        local typeDD = host:CreateDropdown({ Name = "Grab Type", Icon = "hand-grab", Multi = false, Search = false, Flag = F .. "grabtype", Default = "None",
+            Items = { { Name = "Aura", Icon = "hand-grab" }, { Name = "Click", Icon = "hand-grab" }, { Name = "None", Icon = "hand-grab" } },
+            Tooltip = "Aura = le morph allumé prend tout seul les toys de la source. Click = seulement ceux que tu attrapes puis lâches. None = le morph fait apparaître ses toys (ou bouton « Grab All Toys » dans « Source »). Change-le avant d'allumer le morph.",
+            Callback = function(v) gc.Type = Pick(v) or "None" end })
+        host:CreateSlider({ Name = "Aura Radius", Icon = "radius", Min = 0, Max = 31, Default = 31, Step = 1, Suffix = " st", Flag = F .. "auraradius",
+            ShowIf = { Item = typeDD, In = { "Aura" } }, Tooltip = "L'aura ne prend que les toys à cette distance du centre du morph (0 = aucun).",
+            Callback = function(v) gc.AuraRadius = tonumber(v) or 31 end })
+        block:CreateToggle({ Keybind = false, Name = "Auto Retake (Inventory / Map / Inventory + Plot)", Icon = "undo-2", Default = true, Flag = F .. "retake",
+            Tooltip = "Un joueur prend un toy du morph : il est repris avec un TP court que toi tu ne vois pas. Sans effet avec la source « Plot ».",
+            Callback = function(on) gc.Retake = on and true or false end })
+        block:CreateToggle({ Keybind = false, Name = "Let Go When Grabbed", Icon = "hand-grab", Default = true, Flag = F .. "letgo",
+            Tooltip = "Un joueur prend un toy du morph : tu le lâches tout de suite et tu ne le reprends pas (passe avant « Auto Retake »).",
+            Callback = function(on) gc.LetGo = on and true or false end })
+        local limitTG = block:CreateToggle({ Keybind = false, Name = "Limit Toys", Icon = "list", Default = false, Flag = F .. "limiton",
+            Tooltip = "Limite le nombre de toys pris pour le morph.",
+            Callback = function(on) gc.LimitOn = on and true or false M.GrabTrim(shape) end })
+        block:CreateSlider({ Name = "Toys Limit", Icon = "list", Min = 1, Max = 120, Default = 100, Step = 1, Flag = F .. "limit",
+            ShowIf = F .. "limiton",
+            Callback = function(v) gc.Limit = tonumber(v) or 100 M.GrabTrim(shape) end })
+        block:CreateButton({ Name = "Grab All Toys", Icon = "hand-grab", Cooldown = 0, Flag = F .. "graball",
+            Tooltip = "Colle l'anti-kick shuriken sur toi, puis forme le morph avec les toys libres de la source. À l'arrêt ils retournent à leur place.",
+            Callback = function() table.clear(M.GrabBan) M.GrabAll(shape) end })
+    end
+    M.BuildStash(Block2, "Sphere", Block)
     -- [PATCH morph-simplify] retiré de l'interface (valeur par défaut gardée) : Debug Load Button
     Misc:CreateToggle({ Name = "Absorb Everything", Icon = "magnet", Default = false, Flag = "morph.absorb",
         Tooltip = "ASPIRE TOUT : tous les toys de la map (les tiens, ceux des autres joueurs, ceux posés au sol) dans la zone « Absorb Radius » (60 studs par défaut) autour de la sphère sont aspirés vers elle et roulent avec elle, sans collision, sans limite pratique (500). Tout est relâché quand tu coupes ce réglage ou la sphère.",
@@ -67907,71 +68216,14 @@ Feature("Morph Sphere", function(F)
         end
 
         -- [PATCH morph-per-tab] ── zone du CUBE : cube autour du cube (distance « max-norme » depuis la surface), Attract = collé à la face, Push = flingué vers l'extérieur ──
-        local function CubeZoneStep(rider)
-            local core = M.Core
-            if not (core and core.Parent) then CAClearAll() return end
-            local _, myRoot = Char()
-            if not myRoot then return end
-            CAPrune()   -- [PATCH car-attract-ghost-fix]
-            local R  = M.Radius
-            local zr = M.CU_Radius or 20
-            local coreSpeed = core.AssemblyLinearVelocity.Magnitude
-            for _, plr in ipairs(game:GetService("Players"):GetPlayers()) do
-                if plr == LP then continue end
-                local char2 = plr.Character
-                if not char2 then CAClearMover(plr) continue end
-                local hrp = char2:FindFirstChild("HumanoidRootPart")
-                local hum = char2:FindFirstChildOfClass("Humanoid")
-                if not (hrp and hum and hum.Health > 0) then CAClearMover(plr) continue end
-                local rel = core.CFrame:PointToObjectSpace(hrp.Position)
-                local mx = math.max(math.abs(rel.X), math.abs(rel.Y), math.abs(rel.Z))
-                local isRider = rider ~= nil and plr == rider
-                local mode = isRider and "Attract" or (M.CU_Mode or "Off")
-                if mode == "Off" then CAClearMover(plr) caPushT[plr] = nil continue end
-                local held = mode ~= "Push" and caMovers[plr] ~= nil and (ZHard() or isRider)   -- [FIX car-hardlock] Hard Lock : capturé = jamais relâché par la zone
-                local inRange = isRider and (hrp.Position - ((M.PZWant and M.PZWant.Position) or myRoot.Position)).Magnitude <= PZ_RANGE
-                if (not held) and (not inRange) and mx - R > zr then CAClearMover(plr) caPushT[plr] = nil continue end
-                if mode == "Push" then
-                    CAClearMover(plr)
-                    local now = tick()
-                    if now - (caPushT[plr] or 0) > (ZHard() and 0.1 or 0.4) then
-                        local owned = CAOwnHRP(hrp, plr, myRoot)
-                        if owned or ZHard() then
-                            caPushT[plr] = now
-                            local delta = hrp.Position - core.Position
-                            local dirOut = delta.Magnitude > 0.01 and delta.Unit or core.CFrame.RightVector
-                            hrp.AssemblyLinearVelocity = dirOut * (M.CU_Push or 100) + Vector3.new(0, M.CU_PushUp or 25, 0) + core.AssemblyLinearVelocity
-                        end
-                    end
-                else
-                    local owned = CAOwnHRP(hrp, plr, myRoot)
-                    if owned or ((ZHard() or isRider) and caMovers[plr]) then
-                        local m0 = caMovers[plr]
-                        local relCF = m0 and m0.Rel
-                        if not relCF then                                   -- place FIXE sur la face du cube, mémorisée à la capture
-                            local ccf = core.CFrame
-                            local rp = ccf:PointToObjectSpace(hrp.Position)
-                            local mm = math.max(math.abs(rp.X), math.abs(rp.Y), math.abs(rp.Z))
-                            rp = mm > 0.01 and rp / mm * (R + 1.5) or Vector3.new(0, R + 1.5, 0)
-                            relCF = CFrame.new(rp) * ccf:ToObjectSpace(hrp.CFrame).Rotation
-                        end
-                        CAMakeOrUpdateMover(plr, hrp, core.CFrame * relCF, (M.CU_Speed or 80) + coreSpeed, char2, relCF)
-                    else
-                        CAClearMover(plr)
-                    end
-                end
-            end
-        end
-
         local function CAStep()   -- [PATCH morph-per-tab] une seule boucle de zone « voiture / cube » (la sphère garde PZStep)
             local carWG = (M.On and M.Shape == "Car" and M.CarWG) and true or false   -- [PATCH car-wheel-grab]
             local rider = nil                                        -- [PATCH morph-audit]
             if M.RiderFree == true then
-                if M.Shape == "Car" then rider = M.RiderTarget elseif M.Shape == "Cube" then rider = M.RiderTargetByShape and M.RiderTargetByShape.Cube end
+                if M.Shape == "Car" then rider = M.RiderTarget end
                 if typeof(rider) ~= "Instance" or rider.Parent ~= game:GetService("Players") then rider = nil end
             end
             if M.On and M.Shape == "Car" and ((M.CA_Mode or "Off") ~= "Off" or rider) then CarAttractStep(rider)
-            elseif M.On and M.Shape == "Cube" and ((M.CU_Mode or "Off") ~= "Off" or rider) then CubeZoneStep(rider)
             elseif not carWG then CAClearAll()
             else M.CAClearWheel() for plr, m in pairs(caMovers) do if not m.Wheel then CAClearMover(plr) end end end   -- zone plateforme Off : on ne garde que les joueurs des roues
             if carWG then CarWheelGrabStep() end
@@ -68353,158 +68605,6 @@ Feature("Morph Sphere", function(F)
 
     end -- [PATCH morph-player-zone]
 
-    -- ═════ [PATCH morph-cube] SOUS-ONGLET « Cube » ═════
-    function M.StartCube()
-        if M.On then return false end
-        M.SphereCfg = {}
-        for _, k in ipairs(M.CubeKeys) do M.SphereCfg[k] = M[k] end             -- réglages de la sphère mis de côté
-        for k, v in pairs(M.CubeCfg) do M[k] = v end                              -- réglages du cube appliqués
-        M.Shape = "Cube"
-        M.Count = M.CountReq
-        if Start() then return true end
-        M.Shape = "Sphere"
-        for k, v in pairs(M.SphereCfg) do M[k] = v end
-        M.SphereCfg = nil
-        return false
-    end
-    do
-        local CT = M.CubeTab or Tab
-        local CC = M.CubeCfg
-        local function cubeOn() return M.On and M.Shape == "Cube" end
-        local function cubeSet(key, v) CC[key] = v if cubeOn() then M[key] = v end end
-        local CB = CT:CreateBlock({ Name = "Cube Morph", Side = "Left" })
-        local CK = CT:CreateBlock({ Name = "Cube Controls", Side = "Right" }):CreateTabbox({ Tabs = { "Rouler", "Voler" }, Icons = { "gauge", "plane" } })
-        local CJ = CT:CreateBlock({ Name = "Joueurs (Cube)", Side = "Right" }):CreateTabbox({ Tabs = { "Zone", "Pilote" }, Icons = { "magnet", "users" } })
-        M.CubeToggle = CB:CreateToggle({ Keybind = false, Name = "Cube Morph", Icon = "box", Flag = "morph.cube",
-            Tooltip = "Tes toys forment un CUBE 3D (6 faces) autour de toi. Tu es à l'intérieur et tu le pilotes : il ne roule pas, il glisse (Slide) ou il bascule d'arête en arête (Tumble). ZQSD / WASD / flèches = bouger (relatif à la caméra), Espace = sauter, Ctrl = boost, Shift = frein (Slide).",
-            Risky = true, RiskyText = "Fait apparaître des toys visibles par tout le monde.",
-            Callback = function(on)
-                if CamIsSilent("Morph Cube") then return end
-                if on then
-                    if os.clock() - (M.ResumeT or -10) > 2 then Say("Il faut te RESET (PCLD) avant d'activer le cube.", "Warning", 5) end
-                    local other = CamConflict("Morph Cube")
-                    if other then if M.PlotRun then M.PlotRun = false pcall(M.BarrierRelease) end return CamDeny("Morph Cube", other, function() return M.CubeToggle end) end
-                    CamSet("Morph Cube", true)
-                    if M.PlotRun then M.PlotStart()                  -- [PATCH morph-per-tab] lancé par « Plot Cube »
-                    elseif not M.StartCube() then
-                        CamSet("Morph Cube", false)
-                        task.defer(_CL("Morph Cube@@L [defer] off", function() pcall(function() M.CubeToggle:Set(false) end) end))
-                    end
-                elseif M.Shape == "Cube" then                          -- ne coupe pas la sphère
-                    Stop(false)
-                end
-            end })
-        M.BuildResumeUI(CB, "Cube")
-        CB:CreateDropdown({ Name = "Cube Toy", Icon = "box", Multi = false, Search = false, Flag = "morph.cube_toy",
-            Items = { { Name = "PalletLightBrown", Icon = "rbxassetid://72414557626355" }, { Name = "FoodCoconut", Icon = "rbxassetid://133875991045577" }, { Name = "GlassBoxGray", Icon = "rbxassetid://136822712648110" }, { Name = "FoodDonut", Icon = "rbxassetid://121685717166327" }, { Name = "FoodHamburger", Icon = "rbxassetid://107005089698340" } },
-            Default = "PalletLightBrown",
-            Tooltip = "Toy qui forme les faces du cube : PalletLightBrown = faces pleines (le mieux), FoodCoconut = petit cube de boules.",
-            Callback = function(v)
-                if type(v) == "table" then v = v[1] or next(v) end
-                v = tostring(v or "PalletLightBrown")
-                CC.Toy = v
-                if cubeOn() and v ~= M.Toy then
-                    M.Toy = v
-                    M.ToyD = M.Info[v] and M.Info[v].D or 2
-                    M.InfoApplied = M.Info[v] and v or nil
-                    M.Gen += 1
-                    ClearToys()
-                    Reconfigure()
-                end
-            end })
-        CB:CreateSlider({ Name = "Grid Size", Icon = "grid-3x3", Min = 1, Max = 4, Default = 3, Step = 1, Suffix = " x par face", Flag = "morph.cube_grid",
-            Tooltip = "Taille du cube en GRILLE : chaque face est une grille g x g de toys (1 = 1 toy par face, 4 = 4x4). Le cube est toujours plein : 6 x g x g toys (6, 24, 54, 96). 4 maximum à cause de la limite de 120 toys.",
-            Callback = function(v) M.CubeGrid = math.clamp(math.floor(tonumber(v) or 3), 1, 4) if cubeOn() then Reconfigure() end end })
-        CB:CreateButton({ Name = "Respawn Cube Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.cube_respawn",
-            Tooltip = "Détruit tous les toys du cube et en refait apparaître de nouveaux (si certains sont perdus ou mal placés).",
-            Callback = function()
-                if not cubeOn() then Say("Active d'abord Cube Morph.", "Warning", 2) return end
-                M.Gen += 1
-                ClearToys()
-                SpawnMissing()
-            end })
-
-        CK["Rouler"]:CreateDropdown({ Name = "Move Mode", Icon = "sliders-horizontal", Multi = false, Search = false, Flag = "morph.cube_mode",
-            Items = { { Name = "Slide", Icon = "arrow-down-right" }, { Name = "Tumble", Icon = "rotate-3d" } },
-            Default = "Slide",
-            Tooltip = "Slide = le cube glisse sur le sol (comme un palet) et pivote vers ta direction, toujours droit. Tumble = il bascule d'arête en arête, une face à la fois, comme un dé qui roule case par case.",
-            Callback = function(v)
-                if type(v) == "table" then v = v[1] or next(v) end
-                M.CubeMode = (tostring(v) == "Tumble") and "Tumble" or "Slide"
-                M.CubeFlip = nil
-            end })
-        CK["Rouler"]:CreateSlider({ Name = "Cube Speed", Icon = "box", Min = 5, Max = 250, Default = 40, Step = 1, Flag = "morph.cube_speed",
-            Tooltip = "Vitesse visée (studs/s). En Tumble, elle règle la durée de chaque bascule.",
-            Callback = function(v) cubeSet("Speed", tonumber(v) or 40) end })
-        CK["Rouler"]:CreateSlider({ Name = "Cube Acceleration", Icon = "box", Min = 1, Max = 30, Default = 6, Step = 1, Flag = "morph.cube_accel",
-            Tooltip = "Rapidité avec laquelle le cube prend sa vitesse (Slide).",
-            Callback = function(v) cubeSet("Accel", tonumber(v) or 6) end })
-        CK["Rouler"]:CreateSlider({ Name = "Cube Brake", Icon = "box", Min = 0, Max = 20, Default = 6, Step = 1, Flag = "morph.cube_brake",
-            Tooltip = "Freinage quand tu ne touches à rien (Slide). 0 = il continue de glisser.",
-            Callback = function(v) cubeSet("Brake", tonumber(v) or 6) end })
-        CK["Rouler"]:CreateSlider({ Name = "Turn Speed", Icon = "rotate-3d", Min = 1, Max = 20, Default = 8, Step = 1, Flag = "morph.cube_turn",
-            Tooltip = "Rapidité avec laquelle le cube se tourne vers ta direction (Slide).",
-            Callback = function(v) M.CubeTurn = tonumber(v) or 8 end })
-        CK["Rouler"]:CreateSlider({ Name = "Cube Jump Power", Icon = "chevrons-up", Min = 0, Max = 150, Default = 45, Step = 1, Flag = "morph.cube_jump",
-            Tooltip = "Puissance du saut du cube.",
-            Callback = function(v) cubeSet("Jump", tonumber(v) or 45) end })
-        CK["Voler"]:CreateToggle({ Keybind = false, Name = "Cube Fly", Icon = "box", Default = false, Flag = "morph.cube_fly",
-            Tooltip = "Le cube vole où regarde la caméra (W/S avant/arrière, A/D côtés, Espace monte, Shift descend, Ctrl boost). Gravité annulée.",
-            Callback = function(v) cubeSet("Fly", v and true or false) end })
-        CK["Voler"]:CreateSlider({ ShowIf = "morph.cube_fly", Name = "Cube Fly Speed", Icon = "box", Min = 10, Max = 400, Default = 70, Step = 5, Suffix = " st/s", Flag = "morph.cube_flyspeed",
-            Tooltip = "Vitesse de vol du cube (studs/s), multipliée par le boost (Ctrl).",
-            Callback = function(v) cubeSet("FlySpeed", math.clamp(tonumber(v) or 70, 5, 1500)) end })
-        CK["Voler"]:CreateSlider({ Name = "Cube Air Drift", Icon = "box", Min = 0, Max = 150, Default = 30, Step = 1, Flag = "morph.cube_airdrift",
-            Tooltip = "Contrôle du cube EN L'AIR : accélération vers ta direction pendant les sauts. 0 = aucun contrôle en l'air.",
-            Callback = function(v) cubeSet("AirDrift", math.clamp(tonumber(v) or 30, 0, 500)) end })
-
-        -- [PATCH morph-per-tab] ── Cube : Plot & Stash + Player Zone PROPRES ──
-        local CP = CT:CreateBlock({ Name = "Source des toys (Cube)", Side = "Left" })
-        M.BuildStash(CP, "Cube")
-        M.BuildRiderUI(CJ["Pilote"], "Cube")
-        local CZ = CJ["Zone"]
-        local function CAClearAll() if M.CAClearAll then M.CAClearAll() end end
-        CZ:CreateDropdown({ Name = "Cube Zone Mode", Icon = "box", Multi = false, Search = false, Flag = "morph.cu_mode",
-            Items = { { Name = "Off", Icon = "circle-x" }, { Name = "Attract", Icon = "navigation" }, { Name = "Push", Icon = "arrow-right-from-line" } },
-            Default = "Off",
-            Tooltip = "Off : aucun effet.\nAttract : les joueurs dans la zone sont collés à la face du cube (ils tournent / glissent avec lui).\nPush : les joueurs dans la zone sont flingués vers l'extérieur, depuis le centre du cube.",
-            Callback = function(v)
-                if type(v) == "table" then v = v[1] or next(v) end
-                M.CU_Mode = tostring(v or "Off")
-                if M.CU_Mode ~= "Attract" then CAClearAll() end
-            end })
-        CZ:CreateSlider({ ShowIf = { Flag = "morph.cu_mode", NotEquals = "Off" }, Name = "Cube Zone Radius", Icon = "box", Min = 5, Max = 60, Default = 20, Step = 1, Suffix = " studs", Flag = "morph.cu_radius",
-            Tooltip = "Largeur de la zone AUTOUR du cube (studs), mesurée depuis ses faces : la zone est un cube plus grand que le tien. Elle grandit avec le cube.",
-            Callback = function(v) M.CU_Radius = tonumber(v) or 20 end })
-        CZ:CreateToggle({ ShowIf = { Flag = "morph.cu_mode", NotEquals = "Off" }, Name = "Show Cube Zone", Icon = "eye", Default = false, Flag = "morph.cu_show",
-            Tooltip = "Affiche (pour toi seulement) la zone réelle : un cube transparent violet autour du cube.",
-            Callback = function(on) M.CU_Show = on and true or false end })
-        CZ:CreateSlider({ Name = "Cube Attract Speed", Icon = "box", Min = 10, Max = 300, Default = 80, Step = 5, Suffix = " st/s", Flag = "morph.cu_speed",
-            ShowIf = { { Flag = "morph.cu_mode", Equals = "Attract" }, { Flag = "morph.cube_rider" }, Any = true },
-            Tooltip = "Vitesse d'aspiration (AlignPosition.MaxVelocity).",
-            Callback = function(v) M.CU_Speed = tonumber(v) or 80 end })
-        CZ:CreateSlider({ Name = "Cube Push Force", Icon = "box", Min = 10, Max = 500, Default = 100, Step = 10, Suffix = " st/s", Flag = "morph.cu_push",
-            ShowIf = { Flag = "morph.cu_mode", Equals = "Push" },
-            Tooltip = "Vitesse du fling vers l'extérieur (studs/s).",
-            Callback = function(v) M.CU_Push = tonumber(v) or 100 end })
-        CZ:CreateSlider({ Name = "Cube Push Up", Icon = "box", Min = 0, Max = 150, Default = 25, Step = 5, Suffix = " st/s", Flag = "morph.cu_pushup",
-            ShowIf = { Flag = "morph.cu_mode", Equals = "Push" },
-            Tooltip = "Composante verticale du fling.",
-            Callback = function(v) M.CU_PushUp = tonumber(v) or 25 end })
-        CZ:CreateSlider({ Name = "Cube Ownership Force", Icon = "box", Min = 1, Max = 10, Default = 1, Step = 1, Flag = "morph.cu_ownforce",
-            ShowIf = { { Flag = "morph.cu_mode", NotEquals = "Off" }, { Flag = "morph.cube_rider" }, Any = true },
-            Tooltip = "1 = normal (une demande de propriété réseau max 10 fois/s par joueur). 2 à 10 = la propriété du joueur est redemandée à CHAQUE frame, N fois par frame. Valeur haute = plus de trafic réseau (risque de lag / kick). Réglage propre au cube.",
-            Callback = function(v) M.CU_OwnForce = math.clamp(math.floor(tonumber(v) or 1), 1, 10) end })
-        CZ:CreateToggle({ Name = "Cube Hard Lock", Icon = "box", Default = false, Flag = "morph.cu_hardlock",
-            ShowIf = { { Flag = "morph.cu_mode", NotEquals = "Off" }, { Flag = "morph.cube_rider" }, Any = true },
-            Tooltip = "Attract : le joueur est collé au cube en mode RIGIDE (vitesse infinie, PlatformStand). Push : poussée toutes les 0,1 s au lieu de 0,4 s, même sans propriété confirmée. Réglage propre au cube.",
-            Callback = function(on)
-                M.CU_HardLock = on and true or false
-                if not M.CU_HardLock then CAClearAll() end
-            end })
-        OnCleanup(function() CAClearAll() end)
-    end
-
     -- ═════ [PATCH morph-car] SOUS-ONGLET « Voiture » ═════
     function M.StartCar()
         if M.On then return false end
@@ -68526,8 +68626,9 @@ Feature("Morph Sphere", function(F)
         local function carOn() return M.On and M.Shape == "Car" end
         local function carSet(key, v) VC[key] = v if carOn() then M[key] = v end end
         local function carRe(key, v) M[key] = v if carOn() then Reconfigure() end end
-        local VB = VT:CreateBlock({ Name = "Car Morph", Side = "Left" })
-        local VF = VT:CreateBlock({ Name = "Forme (Voiture)", Side = "Left" }):CreateTabbox({ Tabs = { "Plateforme", "Roues", "Rails" }, Icons = { "blocks", "circle-dot", "train-track" } })
+
+        local VF = VT:CreateBlock({ Name = "Car Morph", Side = "Left" }):CreateTabbox({ Tabs = { "Voiture", "Settings", "Roues", "Source" }, Icons = { "car", "sliders-horizontal", "circle-dot", "package" } })
+        local VB = VF["Voiture"]
         local VK = VT:CreateBlock({ Name = "Car Controls", Side = "Right" }):CreateTabbox({ Tabs = { "Rouler", "Vue", "Sons" }, Icons = { "gauge", "camera", "volume-2" } })
         local VJ = VT:CreateBlock({ Name = "Joueurs (Voiture)", Side = "Right" }):CreateTabbox({ Tabs = { "Zone", "Roues", "Pilote" }, Icons = { "magnet", "grab", "users" } })
         M.CarToggle = VB:CreateToggle({ Keybind = false, Name = "Car Morph", Icon = "car", Flag = "morph.car",
@@ -68549,35 +68650,17 @@ Feature("Morph Sphere", function(F)
                     Stop(false)
                 end
             end })
-        M.BuildResumeUI(VB, "Car")
-        VF["Plateforme"]:CreateDropdown({ Name = "Car Toy", Icon = "car", Multi = false, Search = false, Flag = "morph.car_toy",
-            Items = { { Name = "PalletLightBrown", Icon = "rbxassetid://72414557626355" }, { Name = "GlassBoxGray", Icon = "rbxassetid://136822712648110" }, { Name = "FoodCoconut", Icon = "rbxassetid://133875991045577" }, { Name = "FoodDonut", Icon = "rbxassetid://121685717166327" } },
-            Default = "PalletLightBrown",
-            Tooltip = "Toy qui forme la plateforme ET les roues : PalletLightBrown = plateforme pleine et roues à facettes (le mieux).",
-            Callback = function(v)
-                if type(v) == "table" then v = v[1] or next(v) end
-                v = tostring(v or "PalletLightBrown")
-                VC.Toy = v
-                if carOn() and v ~= M.Toy then
-                    M.Toy = v
-                    M.ToyD = M.Info[v] and M.Info[v].D or 2
-                    M.InfoApplied = M.Info[v] and v or nil
-                    M.Gen += 1
-                    ClearToys()
-                    Reconfigure()
-                end
-            end })
         -- [PATCH car-round-toggle] toggle « Round Platform » : active la plateforme RONDE ; « Platform Radius » n'apparaît que s'il est activé, Length / Width sont masqués
-        M.CarRoundTG = VF["Plateforme"]:CreateToggle({ Name = "Round Platform", Icon = "blocks", Default = false, Flag = "morph.car_round",
+        M.CarRoundTG = VF["Settings"]:CreateToggle({ Name = "Round Platform", Icon = "blocks", Default = false, Flag = "morph.car_round",
             Tooltip = "Désactivé = plateforme rectangulaire (Platform Length / Width). Activé = plateforme RONDE du rayon « Platform Radius » (Length / Width sont alors ignorés). La zone du Player Zone suit la même forme (cercle) et l'aperçu devient un cylindre.",
             Callback = function(on)
                 M.CarRound = on and true or false
                 carRe("CarPlatR", M.CarRound and (M.CarPlatRVal or 8) or 0)
             end })
-        VF["Plateforme"]:CreateSlider({ Name = "Platform Length", Icon = "blocks", Min = 6, Max = 50, Default = 16, Step = 1, Suffix = " studs", Flag = "morph.car_len", HideIf = M.CarRoundTG,
+        VF["Settings"]:CreateSlider({ Name = "Platform Length", Icon = "blocks", Min = 6, Max = 50, Default = 16, Step = 1, Suffix = " studs", Flag = "morph.car_len", HideIf = M.CarRoundTG,
             Tooltip = "Longueur de la plateforme (avant -> arrière). Arrondie au nombre entier de toys. Réduite automatiquement si la limite de toys est atteinte.",
             Callback = function(v) carRe("CarLen", tonumber(v) or 16) end })
-        VF["Plateforme"]:CreateSlider({ Name = "Platform Width", Icon = "blocks", Min = 4, Max = 40, Default = 9, Step = 1, Suffix = " studs", Flag = "morph.car_wid", HideIf = M.CarRoundTG,
+        VF["Settings"]:CreateSlider({ Name = "Platform Width", Icon = "blocks", Min = 4, Max = 40, Default = 9, Step = 1, Suffix = " studs", Flag = "morph.car_wid", HideIf = M.CarRoundTG,
             Tooltip = "Largeur de la plateforme (gauche -> droite). Arrondie au nombre entier de toys.",
             Callback = function(v) carRe("CarWid", tonumber(v) or 9) end })
         -- [PATCH car-wheel-layout] ── nombre / disposition des roues ──────────
@@ -68605,18 +68688,18 @@ Feature("Morph Sphere", function(F)
         VF["Roues"]:CreateSlider({ Name = "Wheel Radius", Icon = "radius", Min = 0, Max = 40, Default = 0, Step = 0.5, Rounding = 2, Flag = "morph.car_wheelr",
             Tooltip = "Rayon des roues en studs, de 0,5 (minuscule) à 40 (énorme) (0 = automatique selon la taille du toy). Il règle aussi la hauteur de la plateforme : plus les roues sont petites, plus il est facile de monter dessus.",
             Callback = function(v) carRe("CarWheelR", tonumber(v) or 0) end })
-        VF["Plateforme"]:CreateSlider({ Name = "Platform Radius", Icon = "blocks", Min = 1, Max = 25, Default = 8, Step = 0.5, Rounding = 1, Suffix = " studs", Flag = "morph.car_platr", ShowIf = M.CarRoundTG,
+        VF["Settings"]:CreateSlider({ Name = "Platform Radius", Icon = "blocks", Min = 1, Max = 25, Default = 8, Step = 0.5, Rounding = 1, Suffix = " studs", Flag = "morph.car_platr", ShowIf = M.CarRoundTG,
             Tooltip = "Rayon de la plateforme ronde (arrondi au nombre entier de toys). Visible seulement si « Round Platform » est activé ; remplace alors Platform Length / Width.",
             Callback = function(v)
                 M.CarPlatRVal = tonumber(v) or 8
                 carRe("CarPlatR", M.CarRound and M.CarPlatRVal or 0)
             end })
-        VF["Plateforme"]:CreateDropdown({ Name = "Platform Position", Icon = "blocks", Multi = false, Search = false, Flag = "morph.car_platpos",
+        VF["Settings"]:CreateDropdown({ Name = "Platform Position", Icon = "blocks", Multi = false, Search = false, Flag = "morph.car_platpos",
             Items = { { Name = "Top", Icon = "arrow-up-to-line" }, { Name = "Middle", Icon = "minus" }, { Name = "Bottom", Icon = "arrow-down-to-line" } },
             Default = "Top",
             Tooltip = "Hauteur de la plateforme par rapport aux roues.\nTop : au-dessus des roues (défaut, roues en dessous).\nMiddle : à hauteur du centre des roues.\nBottom : posée au niveau du sol.\nSi une roue est au centre (1 roue, 3e roue, disposition Sides + Front/Rear), elle traverse la plateforme en Middle / Bottom.\n« Platform Height » s'ajoute par-dessus.",
             Callback = function(v) if type(v) == "table" then v = v[1] or next(v) end v = tostring(v or "Top") carRe("CarPlatPos", (v == "Middle" or v == "Bottom") and v or "Top") end })
-        VF["Plateforme"]:CreateSlider({ Name = "Platform Height", Icon = "blocks", Min = 0, Max = 20, Default = 0, Step = 0.5, Rounding = 1, Suffix = " studs", Flag = "morph.car_lift",
+        VF["Settings"]:CreateSlider({ Name = "Platform Height", Icon = "blocks", Min = 0, Max = 20, Default = 0, Step = 0.5, Rounding = 1, Suffix = " studs", Flag = "morph.car_lift",
             Tooltip = "Surélève la plateforme au-dessus des roues (0 = posée sur les roues). Se règle en direct, sans changer la taille des roues.",
             Callback = function(v) carRe("CarLift", tonumber(v) or 0) end })
         VB:CreateButton({ Name = "Respawn Car Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.car_respawn",
@@ -68766,7 +68849,8 @@ Feature("Morph Sphere", function(F)
 
 
         -- [PATCH car-rails] ── barrières latérales (échelles) ──
-        local VR = VF["Rails"]
+        local VR = VF["Settings"]
+        pcall(function() VR:CreateLabel({ Text = "Rails", Icon = "train-track" }) end)
         M.RailToy = M.RailToy or "LadderLightBrown"
         VR:CreateToggle({ Name = "Side Rails", Icon = "train-track", Default = false, Flag = "morph.car_rails",
             Tooltip = "Ajoute des barrières sur les côtés de la plateforme : des ÉCHELLES debout (une pour 2 toys de plateforme) sur le bord gauche et / ou droit. " ..
@@ -68806,8 +68890,8 @@ Feature("Morph Sphere", function(F)
         -- [PATCH morph-range] bloc « Car Noclip » retiré : noclip des roues et « Ignore Toys » automatiques (mêmes valeurs par défaut)
 
         -- [PATCH morph-per-tab] ── Voiture : Plot & Stash PROPRE ──
-        local VP = VT:CreateBlock({ Name = "Source des toys (Voiture)", Side = "Left" })
-        M.BuildStash(VP, "Car")
+
+        M.BuildStash(VF["Source"], "Car", VB)
 
         -- [PATCH car-attract] ── Attract zone au-dessus de la plateforme ──────────
         local CGBlk = VJ["Roues"]
@@ -68959,7 +69043,8 @@ Feature("Morph Sphere", function(F)
             Callback = function(on) M.CarHold = on and true or false end })
 
         -- [PATCH car-wheel-absorb] ── Aspiration des toys au niveau des roues ──────────
-        local CWBlk = VT:CreateBlock({ Name = "Wheel Absorb", Side = "Left" })
+        local CWBlk = VF["Roues"]
+        pcall(function() CWBlk:CreateLabel({ Text = "Wheel Absorb", Icon = "magnet" }) end)
         local wabsTG = CWBlk:CreateToggle({
             Name = "Wheel Absorb", Icon = "magnet", Default = false,
             Flag = "morph.car_wabs",
@@ -69154,11 +69239,14 @@ Feature("Morph Sphere", function(F)
             local r = 0
             if ring == 2 then r = math.max(tx * 0.3, th / 2 + 0.2)
             elseif ring > 2 then r = math.max(tx / (2 * math.tan(math.pi / ring)), th / 2 + 0.2) end
+            local sgap = M.GapFor(segs * ring)                     -- [PATCH morph-ecart]
+            local rmin = ring > 1 and sgap / (2 * math.sin(math.pi / ring)) or 0
+            r = math.max(r, rmin)
             local half = r + th / 2                                -- demi-épaisseur du corps
             M.Radius = math.clamp(half + 1.5, 3.5, 12)             -- rayon de la boule de tête
             M.Count = segs * ring
-            local step = math.max(tz * (M.SnakeGap or 100) / 100, 0.5)
-            M.SnakeGeo = { Ring = ring, Segs = segs, R = r, Step = step, Half = half, Drop = math.max(M.Radius - half - 0.15, 0) }   -- Drop : le ventre touche le sol
+            local step = math.max(tz * (M.SnakeGap or 100) / 100, 0.5, sgap)
+            M.SnakeGeo = { RMin = rmin, Ring = ring, Segs = segs, R = r, Step = step, Half = half, Drop = math.max(M.Radius - half - 0.15, 0) }   -- Drop : le ventre touche le sol
             local out = table.create(M.Count)
             for k = 1, M.Count do out[k] = CFrame.new(0, 0, ((k - 1) // ring) * step) end   -- corps droit, replacé dès la 1re frame
             M.Offsets = out
@@ -69247,7 +69335,7 @@ Feature("Morph Sphere", function(F)
                 local look = (dir + side * (amp * ramp * math.cos(ph) * 2 * math.pi / wave)).Unit
                 local up = side:Cross(look).Unit
                 local rt = look:Cross(up)
-                local rr = G.R * (1 - 0.5 * seg / math.max(G.Segs - 1, 1))   -- queue affinée (corps en anneaux)
+                local rr = math.max(G.R * (1 - 0.5 * seg / math.max(G.Segs - 1, 1)), G.RMin or 0)   -- queue affinée (corps en anneaux) [PATCH morph-ecart] pas trop
                 for j = 0, G.Ring - 1 do
                     local ang = 2 * math.pi * j / G.Ring
                     local radial = up * math.cos(ang) + rt * math.sin(ang)
@@ -69290,8 +69378,9 @@ Feature("Morph Sphere", function(F)
         local function snakeOn() return M.On and M.Shape == "Snake" end
         local function snakeSet(key, v) SC[key] = v if snakeOn() then M[key] = v end end
         local function snakeRe(key, v) M[key] = v if snakeOn() then Reconfigure() end end
-        local SB = ST:CreateBlock({ Name = "Serpent Morph", Side = "Left" })
-        local SF = ST:CreateBlock({ Name = "Forme (Serpent)", Side = "Left" }):CreateTabbox({ Tabs = { "Corps", "Ondulation" }, Icons = { "blocks", "spline" } })
+
+        local SF = ST:CreateBlock({ Name = "Serpent Morph", Side = "Left" }):CreateTabbox({ Tabs = { "Serpent", "Settings", "Source" }, Icons = { "spline", "sliders-horizontal", "package" } })
+        local SB = SF["Serpent"]
         local SK = ST:CreateBlock({ Name = "Serpent Controls", Side = "Right" }):CreateTabbox({ Tabs = { "Ramper", "Voler" }, Icons = { "gauge", "plane" } })
         M.SnakeToggle = SB:CreateToggle({ Keybind = false, Name = "Serpent Morph", Icon = "spline", Flag = "morph.snake",
             Tooltip = "Tes toys forment un SERPENT : tu pilotes la tête (ZQSD / WASD / flèches relatifs à la caméra, Espace = sauter, Ctrl = boost, Shift = frein) et le corps suit exactement son chemin.",
@@ -69312,38 +69401,21 @@ Feature("Morph Sphere", function(F)
                     Stop(false)
                 end
             end })
-        M.BuildResumeUI(SB, "Snake")
 
-        SF["Corps"]:CreateDropdown({ Name = "Serpent Toy", Icon = "toy-brick", Multi = false, Search = false, Flag = "morph.snake_toy",
-            Items = { { Name = "PalletLightBrown", Icon = "rbxassetid://72414557626355" }, { Name = "FoodCoconut", Icon = "rbxassetid://133875991045577" }, { Name = "GlassBoxGray", Icon = "rbxassetid://136822712648110" }, { Name = "FoodDonut", Icon = "rbxassetid://121685717166327" }, { Name = "FoodHamburger", Icon = "rbxassetid://107005089698340" } },
-            Default = "PalletLightBrown",
-            Tooltip = "Toy qui forme le corps.",
-            Callback = function(v)
-                if type(v) == "table" then v = v[1] or next(v) end
-                v = tostring(v or "PalletLightBrown")
-                SC.Toy = v
-                if snakeOn() and v ~= M.Toy then
-                    M.Toy = v
-                    M.ToyD = M.Info[v] and M.Info[v].D or 2
-                    M.InfoApplied = M.Info[v] and v or nil
-                    M.Gen += 1
-                    ClearToys()
-                    Reconfigure()
-                end
-            end })
-        SF["Corps"]:CreateSlider({ Name = "Longueur (toys)", Icon = "ruler", Min = 4, Max = 120, Default = 30, Step = 1, Flag = "morph.snake_count",
-            Tooltip = "Nombre de toys du serpent. Hors de ton plot, le jeu limite à 39.",
+        pcall(function() SF["Settings"]:CreateLabel({ Text = "Corps", Icon = "blocks" }) end)
+        SF["Settings"]:CreateSlider({ Name = "Longueur (toys)", Icon = "ruler", Min = 4, Max = 120, Default = 30, Step = 1, Flag = "morph.snake_count",
+            Tooltip = "Nombre de toys du serpent (120 max).",
             Callback = function(v)
                 SC.CountReq = math.floor(tonumber(v) or 30)
                 if snakeOn() then M.CountReq = SC.CountReq Reconfigure() end
             end })
-        SF["Corps"]:CreateSlider({ Name = "Toys par anneau", Icon = "circle-dot", Min = 1, Max = 4, Default = 1, Step = 1, Flag = "morph.snake_ring",
+        SF["Settings"]:CreateSlider({ Name = "Toys par anneau", Icon = "circle-dot", Min = 1, Max = 4, Default = 1, Step = 1, Flag = "morph.snake_ring",
             Tooltip = "1 = serpent plat et long · 3 ou 4 = serpent épais en tube (plus court, avec le même nombre de toys).",
             Callback = function(v) snakeRe("SnakeRing", math.clamp(math.floor(tonumber(v) or 1), 1, 4)) end })
-        SF["Corps"]:CreateSlider({ Name = "Espacement", Icon = "ruler", Min = 40, Max = 200, Default = 100, Step = 5, Suffix = " %", Flag = "morph.snake_gap",
+        SF["Settings"]:CreateSlider({ Name = "Espacement", Icon = "ruler", Min = 40, Max = 200, Default = 100, Step = 5, Suffix = " %", Flag = "morph.snake_gap",
             Tooltip = "Distance entre deux segments : 100 % = bout à bout, moins = ils se chevauchent.",
             Callback = function(v) snakeRe("SnakeGap", math.clamp(tonumber(v) or 100, 40, 200)) end })
-        SF["Corps"]:CreateButton({ Name = "Respawn Serpent Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.snake_respawn",
+        SB:CreateButton({ Name = "Respawn Serpent Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.snake_respawn",
             Tooltip = "Détruit tous les toys du serpent et en refait apparaître de nouveaux.",
             Callback = function()
                 if not snakeOn() then Say("Active d'abord Serpent Morph.", "Warning", 2) return end
@@ -69352,10 +69424,11 @@ Feature("Morph Sphere", function(F)
                 SpawnMissing()
             end })
 
-        SF["Ondulation"]:CreateSlider({ Name = "Amplitude", Icon = "waves-arrow-up", Min = 0, Max = 10, Default = 2.5, Step = 0.5, Suffix = " studs", Flag = "morph.snake_amp",
+        pcall(function() SF["Settings"]:CreateLabel({ Text = "Ondulation", Icon = "spline" }) end)
+        SF["Settings"]:CreateSlider({ Name = "Amplitude", Icon = "waves-arrow-up", Min = 0, Max = 10, Default = 2.5, Step = 0.5, Suffix = " studs", Flag = "morph.snake_amp",
             Tooltip = "Largeur des S. 0 = le corps suit la tête sans onduler.",
             Callback = function(v) M.SnakeAmp = math.clamp(tonumber(v) or 2.5, 0, 10) end })
-        SF["Ondulation"]:CreateSlider({ Name = "Longueur d'onde", Icon = "spline", Min = 10, Max = 80, Default = 30, Step = 1, Suffix = " studs", Flag = "morph.snake_wave",
+        SF["Settings"]:CreateSlider({ Name = "Longueur d'onde", Icon = "spline", Min = 10, Max = 80, Default = 30, Step = 1, Suffix = " studs", Flag = "morph.snake_wave",
             Tooltip = "Distance entre deux bosses : petit = serpente vite, grand = grandes courbes.",
             Callback = function(v) M.SnakeWave = math.clamp(tonumber(v) or 30, 10, 80) end })
 
@@ -69365,6 +69438,17 @@ Feature("Morph Sphere", function(F)
         SK["Ramper"]:CreateSlider({ Name = "Temps d'accélération", Icon = "chevrons-up", Min = 0.3, Max = 5, Default = 1.8, Step = 0.1, Rounding = 1, Suffix = " s", Flag = "morph.snake_ramp",
             Tooltip = "Temps pour arriver à pleine vitesse : grand = démarrage très progressif.",
             Callback = function(v) M.SnakeRamp = math.clamp(tonumber(v) or 1.8, 0.3, 5) end })
+        M.SnakeMethodEl = SK["Ramper"]:CreateDropdown({ Name = "Méthode de virage", Icon = "video", Multi = false, Search = false, Flag = "morph.snake_method",
+            Items = { { Name = "Par défaut", Icon = "spline" }, { Name = "Caméra (x2)", Icon = "video" } },
+            Default = "Par défaut",
+            Tooltip = "Par défaut = virages doux. Caméra (x2) = le serpent rejoint la direction de ta caméra deux fois plus vite, toujours en douceur.",
+            Callback = function(v)
+                if type(v) == "table" then v = v[1] or next(v) end
+                M.SnakeK = (tostring(v) == "Caméra (x2)") and 2 or 1
+            end })
+        SK["Ramper"]:CreateToggle({ ShowIf = { Item = M.SnakeMethodEl, In = { "Caméra (x2)" } }, Keybind = false, Name = "Souris libre", Icon = "mouse-pointer", Default = false, Flag = "morph.snake_freemouse",
+            Tooltip = "La souris n'est plus bloquée au centre : la caméra ne tourne que quand tu maintiens le clic droit.",
+            Callback = function(on) M.SnakeFreeMouse = on and true or false end })
         SK["Ramper"]:CreateSlider({ Name = "Angle de virage", Icon = "rotate-cw", Min = 30, Max = 240, Default = 100, Step = 5, Suffix = " °/s", Flag = "morph.snake_turn",
             Tooltip = "Degrés par seconde au maximum : petit = grandes courbes, grand = il tourne sec.",
             Callback = function(v) M.SnakeTurn = math.clamp(tonumber(v) or 100, 30, 240) end })
@@ -69436,10 +69520,11 @@ Feature("Morph Sphere", function(F)
                 local input = math.min(dir.Magnitude, 1)
                 local ang = 0
                 if input > 0.01 then ang = math.atan2(h:Cross(dir).Y, h:Dot(dir)) end
-                local maxR = math.rad(M.SnakeTurn)
+                local k = M.SnakeK or 1                                      -- [PATCH serpent-methode] 2 = « Caméra (x2) »
+                local maxR = math.rad(M.SnakeTurn) * k
                 if not grounded then maxR *= math.clamp((M.AirDrift or 30) / 60, 0, 1) end
                 local rate = M.SnakeRate or 0
-                rate += (math.clamp(ang * 2, -maxR, maxR) - rate) * (1 - math.exp(-5 * dt))   -- il commence à tourner petit à petit
+                rate += (math.clamp(ang * 2 * k, -maxR, maxR) - rate) * (1 - math.exp(-5 * k * dt))   -- il commence à tourner petit à petit
                 M.SnakeRate = rate
                 h = CFrame.Angles(0, rate * dt, 0):VectorToWorldSpace(h)
                 M.SnakeHeading = h
@@ -69463,9 +69548,10 @@ Feature("Morph Sphere", function(F)
                     local c = h:Cross(d)
                     if c.Magnitude > 1e-3 then axis = c.Unit end
                 end
-                local maxR = math.rad(M.SnakeTurn)
+                local k = M.SnakeK or 1                                      -- [PATCH serpent-methode]
+                local maxR = math.rad(M.SnakeTurn) * k
                 local rate = M.SnakeRate or 0
-                rate = math.abs(rate) + (math.min(ang * 2.5, maxR) - math.abs(rate)) * (1 - math.exp(-5 * dt))
+                rate = math.abs(rate) + (math.min(ang * 2.5 * k, maxR) - math.abs(rate)) * (1 - math.exp(-5 * k * dt))
                 M.SnakeRate = rate
                 if ang > 1e-3 then h = CFrame.fromAxisAngle(axis, math.min(rate * dt, ang)):VectorToWorldSpace(h).Unit end
                 M.SnakeHeading = h
@@ -69505,8 +69591,8 @@ Feature("Morph Sphere", function(F)
                         local model, part = picked, nil
                         if picked and M.HeadSkip ~= picked then part = partOf(picked) end
                         if not part then
-                            local cfg = M.GrabCfg.Snake or { Source = "Plot", Range = 150 }
-                            local list = M.GrabList(cfg.Source, cfg.Range)
+                            local cfg = M.GrabCfg.Snake or { Source = "Plot", PlotRange = 2000 }
+                            local list = M.GrabList(cfg)
                             if list and #list > 0 then
                                 local e = list[math.random(#list)]
                                 model, part = e.M, e.P
@@ -69877,9 +69963,10 @@ Feature("Morph Sphere", function(F)
 
             -- ───── interface ─────
             local ST = M.SnakeTab or Tab
-            local HB = ST:CreateBlock({ Name = "Tête (Serpent)", Side = "Left" })
+            local HB = SF["Serpent"]
+            pcall(function() HB:CreateLabel({ Text = "Tête", Icon = "mouse-pointer-click" }) end)
             HB:CreateButton({ Name = "Choisir la tête (clic)", Icon = "mouse-pointer-click", Cooldown = 0, Flag = "morph.snake_pickhead",
-                Tooltip = "Appuie, puis clique sur n'importe quel toy libre : il devient la tête. Sans choix, la tête est un toy au hasard de « Toy Source » (bloc Source des toys > Grab).",
+                Tooltip = "Appuie, puis clique sur n'importe quel toy libre : il devient la tête. Sans choix, la tête est un toy au hasard de « Toy Source » (bloc Source des toys).",
                 Callback = pickStart })
             HB:CreateButton({ Name = "Tête au hasard", Icon = "shuffle", Cooldown = 0, Flag = "morph.snake_randomhead",
                 Tooltip = "Oublie le toy choisi et reprend une tête au hasard dans la source.",
@@ -69919,15 +70006,17 @@ Feature("Morph Sphere", function(F)
                 Callback = function() M.PilotEject() end })
         end)()
 
-        M.BuildStash(ST:CreateBlock({ Name = "Source des toys (Serpent)", Side = "Left" }), "Snake")
+        M.BuildStash(SF["Source"], "Snake", SB)
     end
 
     -- ═════ [PATCH morph-araignee] SOUS-ONGLET « Araignée » ═════
     -- La boule invisible (rayon = hauteur du corps) porte le céphalothorax ; les pieds restent POSÉS dans le monde et avancent par
     -- deux groupes alternés ; chaque patte a 2 segments (cuisse + tibia) avec un genou calculé (cinématique inverse).
     do
-        M.SpiderCfg = { Toy = "PalletLightBrown", CountReq = 32, SizePct = 100, RadiusOverride = 0, Speed = 22, Accel = 9, Brake = 10, Jump = 55, Fly = false, FlySpeed = 60, AirDrift = 30 }
+        M.SpiderCfg = { Toy = "PalletLightBrown", CountReq = 40, SizePct = 100, RadiusOverride = 0, Speed = 22, Accel = 9, Brake = 10, Jump = 55, Fly = false, FlySpeed = 60, AirDrift = 30 }
         M.SpiderLegs, M.SpiderSegToys, M.SpiderBody, M.SpiderHooks = 8, 1, 14, true
+        M.SpiderLegGap = 0
+        M.SpiderParts, M.SpiderArch = 3, 55                        -- [PATCH araignee-demarche]
         M.SpiderLegPct, M.SpiderHeightPct, M.SpiderBodyPct, M.SpiderLift, M.SpiderCadence = 100, 65, 100, 100, 100
         M.SpiderWall, M.SpiderSeat, M.SpiderFace, M.SpiderEdge = true, "Top", "Move", true
         M.StashCfg.Spider = { Preset = "Create Forms Stash" }
@@ -69947,6 +70036,7 @@ Feature("Morph Sphere", function(F)
         end
 
         -- appelé par BuildOffsets : nombre de toys et dimensions
+        -- [PATCH araignee-demarche] patte d'araignée = hanche, fémur qui MONTE, genou au-dessus du dos, tibia, puis tarse qui descend au sol
         function M.SpiderLayout(info, flat)
             local tx = math.max((flat and info.TX) or M.ToyD, 0.5)
             local tz = math.max((flat and info.TZ) or M.ToyD, 0.5)
@@ -69954,19 +70044,32 @@ Feature("Morph Sphere", function(F)
             local cap = math.max(M.Cap, 1)
             local legs = math.clamp(math.floor(M.SpiderLegs or 8), 4, 12)
             legs -= legs % 2
+            local parts = math.clamp(math.floor(M.SpiderParts or 3), 2, 3)
             local k = math.clamp(math.floor(M.SpiderSegToys or 1), 1, 3)
-            while k > 1 and legs * 2 * k > cap do k -= 1 end       -- limite de toys : les pattes passent en premier
-            while legs > 4 and legs * 2 * k > cap do legs -= 2 end
-            local legToys = math.min(legs * 2 * k, cap)
+            while k > 1 and legs * parts * k > cap do k -= 1 end   -- limite de toys : les pattes passent en premier
+            while legs > 4 and legs * parts * k > cap do legs -= 2 end
+            local legToys = math.min(legs * parts * k, cap)
             local hooks = (M.SpiderHooks and cap - legToys >= 2) and 2 or 0
             local body = M.GrabMode and (M.CountReq - legToys - hooks) or (M.SpiderBody or 14)
             body = math.clamp(math.floor(body), 0, cap - legToys - hooks)
             M.Count = legToys + hooks + body
-            local seg = k * len * (M.SpiderLegPct or 100) / 100
+            local seg = k * math.max(len * (M.SpiderLegPct or 100) / 100 + (M.SpiderLegGap or 0), 1)   -- [PATCH araignee-ecart-pattes] écart choisi entre les toys
             local s = len * (M.SpiderBodyPct or 100) / 100
-            local H = math.clamp(seg * (M.SpiderHeightPct or 65) / 100, 2.5, 30)
+            local agap = M.GapFor(M.Count)                        -- [PATCH morph-ecart] pattes assez longues, corps assez gros
+            seg = math.max(seg, k * agap * 1.15)                  -- (marge : aux articulations les segments se plient)
+            s = math.max(s, agap * math.sqrt(body) / 2.4)
+            local H = math.clamp(seg * (M.SpiderHeightPct or 65) / 100, math.min(2.5, seg * 1.1), 30)
+            local arch = math.rad(math.clamp(M.SpiderArch or 55, 20, 75))
+            local drop = math.max(H - s * 0.07, 0)                 -- hauteur de la hanche au-dessus du sol
+            local reach                                            -- distance horizontale hanche -> pied au repos
+            if parts == 3 then
+                local q = math.sin(arch) * seg + drop
+                reach = math.clamp((math.cos(arch) * seg + math.sqrt(math.max(4 * seg * seg - q * q, 0))) * 0.85, seg * 0.9, seg * 1.7)
+            else
+                reach = math.clamp(math.sqrt(math.max(4 * seg * seg - drop * drop, 0)) * 0.8, seg * 0.6, seg * 1.25)
+            end
             M.Radius = H
-            M.SpiderGeo = { Legs = legs, K = k, Seg = seg, Reach = seg * 1.25, H = H, Hooks = hooks, Body = body, Len = len,
+            M.SpiderGeo = { Pad = math.clamp(((info and info.Thick) or 1) / 2 + 0.2, 0.3, 2), Legs = legs, Parts = parts, K = k, Seg = seg, Reach = reach, Arch = arch, H = H, Hooks = hooks, Body = body, Len = len,
                 Yaw = (tx > tz * 1.15) and CFrame.Angles(0, math.pi / 2, 0) or CFrame.identity,   -- grand côté du toy le long de la patte
                 CW = s * 0.6, CH = s * 0.35, CL = s * 0.65, AW = s * 0.75, AH = s * 0.65, AL = s }
             local out = table.create(M.Count)
@@ -69984,29 +70087,64 @@ Feature("Morph Sphere", function(F)
             local row = (i - 1) // 2
             local side = (i % 2 == 1) and -1 or 1
             local t = pairsN > 1 and row / (pairsN - 1) or 0.5
-            local ang = math.rad(32 + 116 * t)
+            local ang = math.rad(30 + 120 * t)
             local reach = G.Reach * ((row == 0 or row == pairsN - 1) and 1.08 or 0.95)   -- pattes avant / arrière plus longues
             local hip = Vector3.new(side * G.CW * 0.9, -G.CH * 0.2, (t * 2 - 1) * G.CL * 0.6)
             local foot = Vector3.new(hip.X + side * math.sin(ang) * reach, 0, hip.Z - math.cos(ang) * reach)
             local group = (row + (side > 0 and 0 or 1)) % 2 + 1    -- G1 D2 G3 D4 / D1 G2 D3 G4
-            return hip, foot, side, group
+            return hip, foot, side, group, row, pairsN
         end
 
-        local function ground(pos, up, H)                          -- point d'appui sous « pos » (le long de -up)
-            local hit = Workspace:Raycast(pos + up * (H * 0.8), -up * (H * 2.6 + 2), ray)
-            if hit then return hit.Position + hit.Normal * 0.3 end
-            return pos - up * H
+        -- [PATCH araignee-murs] point d'appui : d'abord ce qui est ENTRE le corps et le pied (mur), sinon dessous, sinon le flanc d'un rebord
+        local function ground(pos, up, G, from)
+            local H, pad = G.H, G.Pad
+            local v = pos + up * (H * 0.2) - from
+            local hit = v.Magnitude > 0.05 and Workspace:Raycast(from, v, ray)
+            if hit then                                            -- la patte monte sur la surface au lieu d'entrer dedans
+                local n = hit.Normal
+                local t = up - n * up:Dot(n)
+                t = t.Magnitude > 0.05 and t.Unit or Vector3.zero
+                local p = hit.Position + t * (v.Magnitude - hit.Distance)
+                local h2 = Workspace:Raycast(p + n * 2, -n * 4, ray)
+                if h2 then return h2.Position + h2.Normal * pad, h2.Normal end
+                return hit.Position + n * pad, n
+            end
+            hit = Workspace:Raycast(pos + up * (H * 0.8), -up * (H * 2.6 + 2), ray)
+            if hit then return hit.Position + hit.Normal * pad, hit.Normal end
+            local back = from - pos
+            back -= up * back:Dot(up)
+            if back.Magnitude > 0.05 then
+                hit = Workspace:Raycast(pos - up * (H * 1.1), back, ray)
+                if hit then return hit.Position + hit.Normal * pad, hit.Normal end
+            end
+            return pos - up * H, up
+        end
+
+        local function keepOut(a, b, pad)                          -- une articulation ne traverse pas une surface
+            local v = b - a
+            if v.Magnitude < 0.05 then return b end
+            local hit = Workspace:Raycast(a, v + v.Unit * pad, ray)
+            if hit then return hit.Position + hit.Normal * pad end
+            return b
+        end
+
+        local SWING = 0.4                                          -- part du cycle passée en l'air par chaque patte
+
+        local function startStep(f, dur)
+            f.From, f.T, f.Dur = f.P, 0, math.max(dur, 0.07)
         end
 
         function M.SpiderStep(core, cf, lv, dt, now)
             local G = M.SpiderGeo
             if not G then return end
+            dt = math.clamp(dt, 1 / 240, 0.1)
             local pos = cf.Position
             local cam = Workspace.CurrentCamera
             local look = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
             local st = M.SpiderSt
             if not st or st.G.Legs ~= G.Legs or (pos - st.Pos).Magnitude > 30 then
-                st = { G = G, Pos = pos, Up = UP, Tilt = UP, Fwd = flatten(look, UP, Vector3.new(0, 0, -1)), Feet = {}, Last = 2, FT = 0 }
+                local f0 = flatten(look, UP, Vector3.new(0, 0, -1))
+                st = { G = G, Pos = pos, Up = UP, Tilt = UP, Fwd = f0, AbF = f0, Feet = {}, Phase = 0, Move = 0, Idle = 0, NextProbe = 2.5, FT = 0, Air = false }
                 M.SpiderSt = st
             end
             st.G, st.Pos = G, pos
@@ -70018,15 +70156,16 @@ Feature("Morph Sphere", function(F)
                 ray.FilterDescendantsInstances = list
             end
 
-            local wantUp = M.SpiderUp or UP
-            local U = st.Up:Lerp(wantUp, 1 - math.exp(-10 * dt))
+            local near = M.SpiderNear
+            local wantUp = M.SpiderUp or (near and UP:Lerp(near.N, near.T * 0.4).Unit) or UP
+            local U = st.Up:Lerp(wantUp, 1 - math.exp(-5 * dt))
             U = U.Magnitude > 0.05 and U.Unit or wantUp
             st.Up = U
             local vel = lv - U * lv:Dot(U)
             local speed = vel.Magnitude
             local F = flatten(st.Fwd, U, look)
             local D
-            if M.SpiderFace == "Camera" then D = flatten(look, U, F) elseif speed > 2 then D = vel.Unit end
+            if M.SpiderFace == "Camera" and not M.SpiderUp then D = flatten(look, U, F) elseif speed > 2 then D = vel.Unit end
             if D then
                 if F:Dot(D) < -0.95 then D = F:Cross(U) end        -- demi-tour : on pivote par un côté
                 F = flatten(F:Lerp(D, 1 - math.exp(-7 * dt)), U, F)
@@ -70035,79 +70174,133 @@ Feature("Morph Sphere", function(F)
             local R = F:Cross(U)
             local B = CFrame.fromMatrix(pos, R, U, -F)
 
-            local airborne = M.Fly or not (M.SpiderUp or Workspace:Raycast(pos, -U * (G.H + 1.5), ray))
-            local stepLen = math.max(G.Reach * 0.35, 0.8)
-            local dur = math.clamp(stepLen / math.max(speed, 0.1) * 0.9, 0.07, 0.22) * 100 / (M.SpiderCadence or 100)
-            local lead = speed > 1 and (vel * dur + vel.Unit * math.min(stepLen * 0.4, speed * 0.2)) or Vector3.zero
-            local lift = G.Seg * 0.3 * (M.SpiderLift or 100) / 100
-            local swinging, errMax, errs = false, { 0, 0 }, {}
+            local airborne = M.Fly or not (M.SpiderUp or now < (M.SpiderMountT or 0) or Workspace:Raycast(pos, -U * (G.H + 1.5), ray) or Workspace:Raycast(pos, -UP * (G.H + 1.5), ray))
+            local cadence = (M.SpiderCadence or 100) / 100
+            local lift = G.Seg * 0.35 * (M.SpiderLift or 100) / 100
 
+            -- 1) où chaque pied voudrait être, et à quelle vitesse ce point se déplace (avance + rotation)
+            local rests, travel = {}, 0
             for i = 1, G.Legs do
-                local hip, rest, side, group = legRest(G, i)
+                local hip, rest = legRest(G, i)
+                local w = B * rest
                 local f = st.Feet[i]
-                if airborne then
-                    local target = B * (hip + (rest - hip) * 0.6 - Vector3.new(0, G.H * 0.6, 0))   -- pattes repliées
-                    if not f then f = { P = target } st.Feet[i] = f end
+                if not f then
+                    f = { P = ground(w, U, G, pos), Rest = w, V = Vector3.zero }
+                    st.Feet[i] = f
+                end
+                local v = (w - f.Rest) / dt
+                v -= U * v:Dot(U)
+                if v.Magnitude > 150 then v = v.Unit * 150 end
+                f.V = f.V:Lerp(v, 1 - math.exp(-14 * dt))
+                f.Rest = w
+                travel += f.V.Magnitude
+                rests[i] = w
+            end
+            st.Move += (travel / G.Legs - st.Move) * (1 - math.exp(-10 * dt))
+            local moving = (not airborne) and st.Move > 1.5
+
+            -- 2) horloge de la marche : plus on va vite, plus les cycles sont courts
+            local stride = math.clamp(G.Reach * 0.42, 1.2, 14)
+            local T = math.clamp(stride / (math.max(st.Move, 0.5) * (1 - SWING)), 0.2, 0.7) / cadence
+            if moving then st.Phase = (st.Phase + dt / T) % 1 end
+
+            if airborne then
+                local falling = lv:Dot(U) < -4
+                for i = 1, G.Legs do
+                    local hip, rest, _, _, row, pairsN = legRest(G, i)
+                    local out = rest - hip
+                    local stretch = (row == 0) and -0.25 or ((row == pairsN - 1) and 0.35 or 0)   -- avant vers l'avant, arrière en arrière
+                    local kick = math.sin(now * 9 + i * 1.7) * 0.05
+                    local target = B * (hip + out * (falling and 0.95 or 0.7)
+                        + Vector3.new(0, -G.H * (falling and 0.85 or 0.35) + G.Seg * kick, stretch * G.Reach))
+                    local f = st.Feet[i]
                     f.T = nil
                     f.P = target:Lerp(f.P + lv * dt, math.exp(-12 * dt))
-                else
-                    local want = ground(B * rest + lead, U, G.H)
-                    if not f then f = { P = want } st.Feet[i] = f end
-                    f.Want = want
+                end
+                st.Air = true
+            else
+                if st.Air then                                     -- atterrissage : toutes les pattes se posent
+                    st.Air = false
+                    for i = 1, G.Legs do startStep(st.Feet[i], 0.1 / cadence) end
+                end
+                local busy, worst, worstErr = 0, nil, G.Reach * 0.14
+                for i = 1, G.Legs do if st.Feet[i].T then busy += 1 end end
+                for i = 1, G.Legs do
+                    local _, _, _, group, row, pairsN = legRest(G, i)
+                    local f = st.Feet[i]
+                    f.Want = ground(rests[i], U, G, pos)
+                    if not f.T then
+                        local err = (f.Want - f.P).Magnitude
+                        -- tétrapode alterné + vague de l'arrière vers l'avant (les pattes ne partent jamais toutes en même temps)
+                        local phi = (st.Phase + (group == 2 and 0.5 or 0) - (pairsN - 1 - row) * 0.055) % 1
+                        if moving and phi < SWING * 0.5 and err > G.Reach * 0.03 then
+                            startStep(f, (SWING - phi) * T)
+                            busy += 1
+                        elseif (err > G.Reach * 0.6 and busy < G.Legs // 2) or err > G.Reach * 0.9 then   -- patte trop loin : pas forcé (jamais toutes d'un coup)
+                            startStep(f, 0.09 / cadence)
+                            busy += 1
+                        elseif not moving and err > worstErr then
+                            worst, worstErr = f, err
+                        end
+                    end
+                end
+                if worst and busy < 2 then startStep(worst, 0.16 / cadence) busy += 1 end   -- à l'arrêt : elle replace ses pattes une à une
+
+                for i = 1, G.Legs do
+                    local f = st.Feet[i]
                     if f.T then
-                        f.T += dt / dur
+                        f.T += dt / f.Dur
+                        local lead = f.V * (math.max(1 - f.T, 0) * f.Dur + T * (1 - SWING) * 0.5)   -- elle pose le pied EN AVANT
+                        local maxLead = G.Reach * 0.35
+                        if lead.Magnitude > maxLead then lead = lead.Unit * maxLead end
+                        local goal, gn = ground(rests[i] + (moving and lead or Vector3.zero), U, G, pos)
                         if f.T >= 1 then
-                            f.P, f.T = want, nil
+                            f.P, f.T = goal, nil
                         else
                             local a = f.T * f.T * (3 - 2 * f.T)
-                            f.P = f.From:Lerp(want, a) + U * (math.sin(math.pi * f.T) * lift)
-                            swinging = true
-                        end
-                    end
-                    if not f.T then
-                        errs[i] = (want - f.P).Magnitude
-                        errMax[group] = math.max(errMax[group], errs[i])
-                    end
-                end
-            end
-
-            if not airborne then
-                local limit = speed > 1 and stepLen or stepLen * 0.3
-                local go
-                if not swinging then
-                    local g = 3 - st.Last
-                    if errMax[g] <= limit then g = st.Last end
-                    if errMax[g] > limit then go, st.Last = g, g end
-                end
-                for i = 1, G.Legs do
-                    local err = errs[i]
-                    if err then
-                        local _, _, _, group = legRest(G, i)
-                        if (group == go and err > limit * 0.4) or err > G.Reach * 0.9 then   -- patte trop loin : pas forcé
-                            local f = st.Feet[i]
-                            f.From, f.T = f.P, 0
+                            local away = U + gn                                -- la patte se lève en s'écartant de la surface visée
+                            away = away.Magnitude > 0.05 and away.Unit or U
+                            f.P = f.From:Lerp(goal, a) + away * (math.sin(math.pi * f.T) * lift)
                         end
                     end
                 end
             end
 
-            -- le corps suit la pente donnée par les pieds (tangage + roulis)
+            -- 3) à l'arrêt, de temps en temps : une patte avant se lève et tâte devant elle
+            if moving or airborne then
+                st.Idle, st.Probe = 0, nil
+            else
+                st.Idle += dt
+                if not st.Probe and st.Idle > st.NextProbe then st.Probe = { Leg = math.random(1, 2), T = 0 } end
+                if st.Probe then
+                    st.Probe.T += dt / 1.4
+                    if st.Probe.T >= 1 then st.Probe, st.Idle, st.NextProbe = nil, 0, 2 + math.random() * 4 end
+                end
+            end
+
+            -- 4) le corps suit la pente des pieds posés, avec un léger balancement
             local sf, sff, sr, srr = 0, 0, 0, 0
             if not airborne then
                 for i = 1, G.Legs do
-                    local d = st.Feet[i].P - pos
-                    local a, b, h = d:Dot(F), d:Dot(R), d:Dot(U) + G.H
-                    sf += a * h  sff += a * a  sr += b * h  srr += b * b
+                    local f = st.Feet[i]
+                    if not f.T then
+                        local d = f.P - pos
+                        local a, b, h = d:Dot(F), d:Dot(R), d:Dot(U) + G.H
+                        sf += a * h  sff += a * a  sr += b * h  srr += b * b
+                    end
                 end
             end
             local tiltWant = (U - F * math.clamp(sf / math.max(sff, 1), -0.6, 0.6) - R * math.clamp(sr / math.max(srr, 1), -0.6, 0.6)).Unit
             st.Tilt = st.Tilt:Lerp(tiltWant, 1 - math.exp(-8 * dt)).Unit
             local TU = st.Tilt
             local TF = flatten(F, TU, look)
-            local lifted = 0
-            for i = 1, G.Legs do if st.Feet[i].T then lifted += 1 end end
-            st.Bob = (st.Bob or 0) + (lifted / G.Legs * G.H * 0.08 - (st.Bob or 0)) * (1 - math.exp(-12 * dt))
-            local body = CFrame.fromMatrix(pos - TU * st.Bob, TF:Cross(TU), TU, -TF)
+            local TR = TF:Cross(TU)
+            local amount = math.clamp(st.Move / 10, 0, 1)
+            st.Amp = (st.Amp or 0) + ((moving and amount or 0) - (st.Amp or 0)) * (1 - math.exp(-6 * dt))
+            local beat = st.Phase * 2 * math.pi
+            local bob = math.sin(beat * 2) * G.H * 0.05 * st.Amp + math.sin(now * 1.7) * G.H * 0.012
+            local sway = math.sin(beat) * G.H * 0.04 * st.Amp
+            local body = CFrame.fromMatrix(pos + TU * bob + TR * sway, TR, TU, -TF)
 
             local slot = 0
             local function put(world)
@@ -70120,37 +70313,78 @@ Feature("Morph Sphere", function(F)
                 local z = -dir
                 local n = flatten(bend, z, U)
                 if M.SpiderEdge then n = z:Cross(n) end            -- planches sur la tranche : pattes fines
+                local shift = dir * ((math.min(G.Seg, v.Magnitude) / G.K - G.Len) / 2)    -- [PATCH araignee-ecart-pattes] même écart partout, et le dernier toy touche le sol
                 for j = 1, count do
-                    put(CFrame.fromMatrix(a:Lerp(b, (j - 0.5) / count), n:Cross(z), n, z) * G.Yaw)
+                    put(CFrame.fromMatrix(a:Lerp(b, (j - 0.5) / count) + shift, n:Cross(z), n, z) * G.Yaw)
                 end
+            end
+            local function twoBones(a, foot, L, bend)              -- cinématique inverse : genou, puis bout de patte
+                local v = foot - a
+                local d = v.Magnitude
+                local dir = d > 0.01 and v / d or -TU
+                d = math.clamp(d, L * 0.2, L * 1.98)
+                local along = d / 2
+                local high = math.sqrt(math.max(L * L - along * along, 0))
+                local n = flatten(bend, dir, body.RightVector)
+                return a + dir * along + n * high, a + dir * d, n
             end
 
             for i = 1, G.Legs do
                 local hipL, _, side = legRest(G, i)
+                local f = st.Feet[i]
                 local A = body * hipL
-                local v = st.Feet[i].P - A
-                local d = v.Magnitude
-                local dir = d > 0.01 and v / d or -TU
+                local foot = f.P
+                local raise = f.T and math.sin(math.pi * f.T) or 0
+                if st.Probe and st.Probe.Leg == i then
+                    local a = st.Probe.T
+                    local env = math.sin(math.pi * a)
+                    foot += TU * (env * G.H * 0.9) + TF * (env * G.Reach * 0.16) + TR * (math.sin(a * 20) * env * G.Reach * 0.05)
+                    raise = env
+                end
                 local L = G.Seg
-                d = math.clamp(d, L * 0.2, L * 1.98)
-                local along = d / 2                                -- cuisse et tibia de même longueur
-                local high = math.sqrt(math.max(L * L - along * along, 0))
-                local bend = flatten(TU, dir, body.RightVector * side)
-                local knee = A + dir * along + bend * high
-                limb(A, knee, bend, G.K)
-                limb(knee, A + dir * d, bend, G.K)
+                local out = flatten(foot - A, TU, TR * side)       -- direction de la patte, vue de dessus
+                if G.Parts == 3 then
+                    local arch = G.Arch + raise * 0.25             -- le genou remonte quand la patte se lève
+                    local fdir, K1
+                    for _ = 1, 10 do                               -- pied trop loin : le fémur s'abaisse jusqu'à pouvoir l'atteindre
+                        fdir = out * math.cos(arch) + TU * math.sin(arch)
+                        K1 = A + fdir * L
+                        if (foot - K1).Magnitude <= L * 1.97 then break end
+                        arch -= 0.14
+                    end
+                    K1 = keepOut(A, K1, G.Pad)
+                    local K2, tip, n = twoBones(K1, foot, L, TU + out * 0.7)
+                    K2 = keepOut(K1, K2, G.Pad)
+                    tip = keepOut(K2, tip, G.Pad * 0.9)
+                    limb(A, K1, TU - fdir * TU:Dot(fdir), G.K)     -- fémur
+                    limb(K1, K2, n, G.K)                           -- tibia
+                    limb(K2, tip, n, G.K)                          -- tarse
+                else
+                    local knee, tip, n = twoBones(A, foot, L, TU)
+                    knee = keepOut(A, knee, G.Pad)
+                    tip = keepOut(knee, tip, G.Pad * 0.9)
+                    limb(A, knee, n, G.K)
+                    limb(knee, tip, n, G.K)
+                end
             end
-            for h = 1, G.Hooks do                                  -- chélicères
+            for h = 1, G.Hooks do                                  -- pédipalpes : ils tâtent le sol en alternance
                 local side = h == 1 and -1 or 1
                 local a = body * Vector3.new(side * G.CW * 0.35, -G.CH * 0.4, -G.CL)
-                local twitch = math.sin(now * 5 + h * 2) * 0.08
-                local b = a + (TF * 0.7 - TU * (0.7 + twitch)) * (G.Len * 0.6)
+                local twitch = math.sin(now * (st.Amp > 0.3 and 11 or 4) + h * math.pi) * (st.Probe and 0.3 or 0.16)
+                local b = keepOut(a, a + (TF * 0.75 - TU * (0.6 - twitch)) * (G.Len * 0.6), G.Pad)
                 limb(a, b, TU, 1)
             end
 
+            -- abdomen : il suit les virages avec un temps de retard et se dandine pendant la marche
+            st.AbF = flatten(st.AbF:Lerp(TF, 1 - math.exp(-5 * dt)), TU, TF)
+            local lag = math.clamp(math.atan2(-st.AbF:Dot(TR), st.AbF:Dot(TF)), -0.5, 0.5)
+            local wag = lag + math.sin(beat) * 0.07 * st.Amp
+            local pitch = math.sin(beat * 2 - 1) * 0.05 * st.Amp + math.sin(now * 1.7 - 0.8) * 0.02
+            local abdomen = body * CFrame.Angles(0, wag, 0) * CFrame.Angles(pitch, 0, 0)
+
             local nceph = G.Body >= 2 and math.max(1, math.floor(G.Body * 0.35)) or 0
             local breath = 1 + math.sin(now * 2.2) * 0.025
-            local function shell(n, center, rx, ry, rz)            -- n toys répartis sur un ellipsoïde, face plate vers l'extérieur
+            local function shell(base, n, center, rx, ry, rz)      -- n toys répartis sur un ellipsoïde, face plate vers l'extérieur
                 for i = 1, n do
                     local y = n == 1 and 1 or 1 - 2 * (i - 0.5) / n
                     local r = math.sqrt(math.max(1 - y * y, 0))
@@ -70158,11 +70392,11 @@ Feature("Morph Sphere", function(F)
                     local x, z = r * math.cos(ph), r * math.sin(ph)
                     local normal = Vector3.new(x / rx, y / ry, z / rz).Unit
                     local back = flatten(Vector3.new(0, 0, 1), normal, Vector3.new(1, 0, 0))
-                    put(body * CFrame.fromMatrix(center + Vector3.new(x * rx, y * ry, z * rz), normal:Cross(back), normal, back) * G.Yaw)
+                    put(base * CFrame.fromMatrix(center + Vector3.new(x * rx, y * ry, z * rz), normal:Cross(back), normal, back) * G.Yaw)
                 end
             end
-            shell(G.Body - nceph, Vector3.new(0, G.AH * 0.35, G.CL + G.AL * 0.8), G.AW * breath, G.AH * breath, G.AL)   -- abdomen
-            shell(nceph, Vector3.zero, G.CW, G.CH, G.CL)           -- céphalothorax
+            shell(abdomen, G.Body - nceph, Vector3.new(0, G.AH * 0.35, G.CL + G.AL * 0.8), G.AW * breath, G.AH * breath, G.AL)   -- abdomen
+            shell(body, nceph, Vector3.zero, G.CW, G.CH, G.CL)     -- céphalothorax
         end
 
         function M.SpiderSeatCF(pos, yaw)
@@ -70191,8 +70425,9 @@ Feature("Morph Sphere", function(F)
         local function set(key, v) SC[key] = v if on() then M[key] = v end end
         local function re(key, v) M[key] = v if on() then Reconfigure() end end
         local function pick(v) if type(v) == "table" then v = v[1] or next(v) end return tostring(v) end
-        local SB = ST:CreateBlock({ Name = "Araignée Morph", Side = "Left" })
-        local SF = ST:CreateBlock({ Name = "Forme (Araignée)", Side = "Left" }):CreateTabbox({ Tabs = { "Pattes", "Corps" }, Icons = { "bug", "blocks" } })
+
+        local SF = ST:CreateBlock({ Name = "Araignée Morph", Side = "Left" }):CreateTabbox({ Tabs = { "Araignée", "Settings", "Source" }, Icons = { "bug", "sliders-horizontal", "package" } })
+        local SB = SF["Araignée"]
         local SK = ST:CreateBlock({ Name = "Araignée Controls", Side = "Right" }):CreateTabbox({ Tabs = { "Marcher", "Voler" }, Icons = { "gauge", "plane" } })
         M.SpiderToggle = SB:CreateToggle({ Keybind = false, Name = "Spider Morph", Icon = "bug", Flag = "morph.spider",
             Tooltip = "Tes toys forment une ARAIGNÉE qui marche (ZQSD / WASD / flèches, Espace = sauter, Ctrl = boost, Shift = frein).",
@@ -70213,42 +70448,31 @@ Feature("Morph Sphere", function(F)
                     Stop(false)
                 end
             end })
-        M.BuildResumeUI(SB, "Spider")
 
-        local Legs, Body = SF["Pattes"], SF["Corps"]
+        local Legs, Body = SF["Settings"], SF["Settings"]
         local function slider(box, name, flag, min, max, def, step, suffix, tip, cb)
             box:CreateSlider({ Name = name, Icon = "ruler", Min = min, Max = max, Default = def, Step = step, Suffix = suffix, Flag = "morph.spider_" .. flag, Tooltip = tip,
                 Callback = function(v) cb(math.clamp(tonumber(v) or def, min, max)) end })
         end
+        pcall(function() Legs:CreateLabel({ Text = "Pattes", Icon = "bug" }) end)
         slider(Legs, "Nombre de pattes", "legs", 4, 12, 8, 2, "", "4, 6, 8, 10 ou 12 pattes (8 = vraie araignée).", function(v) re("SpiderLegs", v) end)
-        slider(Legs, "Toys par segment", "seg", 1, 3, 1, 1, "", "Chaque patte = cuisse + tibia. 2 ou 3 = pattes plus longues (hors de ton plot : 39 toys max).", function(v) re("SpiderSegToys", v) end)
+        slider(Legs, "Toys par segment", "seg", 1, 3, 1, 1, "", "2 ou 3 = pattes plus longues (120 toys max).", function(v) re("SpiderSegToys", v) end)
+        slider(Legs, "Segments par patte", "parts", 2, 3, 3, 1, "", "3 = vraie patte d'araignée (fémur, tibia, tarse). 2 = ancienne forme, moins de toys.", function(v) re("SpiderParts", v) end)
+        slider(Legs, "Arche des genoux", "arch", 20, 75, 55, 5, " °", "Grand = genoux très hauts au-dessus du dos (patte à 3 segments).", function(v) re("SpiderArch", v) end)
+        slider(Legs, "Écart des toys des pattes", "leggap", -4, 10, 0, 0.5, " st", "Espace entre les toys d'une patte : 0 = bout à bout, plus = toys séparés (pattes plus longues), moins = ils se chevauchent. L'écart mini entre toys reste respecté.", function(v) re("SpiderLegGap", v) end)
         slider(Legs, "Longueur des pattes", "leglen", 60, 150, 100, 5, " %", "Plus de 100 % = petits écarts entre les toys.", function(v) re("SpiderLegPct", v) end)
         slider(Legs, "Hauteur de levée", "lift", 20, 250, 100, 10, " %", "Hauteur des pieds à chaque pas.", function(v) M.SpiderLift = v end)
-        slider(Legs, "Cadence", "cadence", 50, 200, 100, 10, " %", "Rapidité de chaque pas.", function(v) M.SpiderCadence = v end)
+        slider(Legs, "Cadence", "cadence", 50, 200, 100, 10, " %", "Rapidité des pas.", function(v) M.SpiderCadence = v end)
         Legs:CreateToggle({ Keybind = false, Name = "Pattes sur la tranche", Icon = "bug", Default = true, Flag = "morph.spider_edge",
             Tooltip = "Planches debout (pattes fines) ou à plat.", Callback = function(v) M.SpiderEdge = v and true or false end })
 
-        Body:CreateDropdown({ Name = "Spider Toy", Icon = "toy-brick", Multi = false, Search = false, Flag = "morph.spider_toy",
-            Items = { { Name = "PalletLightBrown", Icon = "rbxassetid://72414557626355" }, { Name = "LadderLightBrown", Icon = "toy-brick" }, { Name = "FoodCoconut", Icon = "rbxassetid://133875991045577" }, { Name = "GlassBoxGray", Icon = "rbxassetid://136822712648110" } },
-            Default = "PalletLightBrown", Tooltip = "Toy qui forme l'araignée. Les échelles donnent des pattes plus fines.",
-            Callback = function(v)
-                v = pick(v)
-                SC.Toy = v
-                if on() and v ~= M.Toy then
-                    M.Toy = v
-                    M.ToyD = M.Info[v] and M.Info[v].D or 2
-                    M.InfoApplied = M.Info[v] and v or nil
-                    M.Gen += 1
-                    ClearToys()
-                    Reconfigure()
-                end
-            end })
+        pcall(function() Body:CreateLabel({ Text = "Corps", Icon = "blocks" }) end)
         slider(Body, "Toys du corps", "body", 0, 60, 14, 1, "", "Répartis entre l'abdomen (arrière) et le céphalothorax (avant).", function(v) re("SpiderBody", v) end)
         slider(Body, "Taille du corps", "bodysize", 50, 200, 100, 10, " %", nil, function(v) re("SpiderBodyPct", v) end)
         slider(Body, "Hauteur du corps", "height", 30, 110, 65, 5, " %", "Petit = tapie au sol, grand = dressée sur ses pattes.", function(v) re("SpiderHeightPct", v) end)
         Body:CreateToggle({ Keybind = false, Name = "Crochets", Icon = "bug", Default = true, Flag = "morph.spider_hooks",
             Tooltip = "2 toys devant (chélicères).", Callback = function(v) re("SpiderHooks", v and true or false) end })
-        Body:CreateButton({ Name = "Respawn Spider Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.spider_respawn",
+        SB:CreateButton({ Name = "Respawn Spider Toys", Icon = "rotate-ccw", Cooldown = 0, Flag = "morph.spider_respawn",
             Callback = function()
                 if not on() then Say("Active d'abord Spider Morph.", "Warning", 2) return end
                 M.Gen += 1
@@ -70262,7 +70486,10 @@ Feature("Morph Sphere", function(F)
         slider(W, "Spider Brake", "brake", 0, 20, 10, 1, "", nil, function(v) set("Brake", v) end)
         slider(W, "Spider Jump Power", "jump", 0, 150, 55, 1, "", "Saut : les pattes se replient en l'air.", function(v) set("Jump", v) end)
         W:CreateToggle({ Keybind = false, Name = "Grimper murs et plafonds", Icon = "brick-wall", Default = true, Flag = "morph.spider_wall",
-            Tooltip = "Pousse vers un mur : l'araignée monte dessus.", Callback = function(v) M.SpiderWall = v and true or false end })
+            Tooltip = "Pousse vers un mur : l'araignée monte dessus. Sur le mur : avancer en le regardant = monter, en regardant à l'opposé = descendre. Espace = se décrocher.", Callback = function(v) M.SpiderWall = v and true or false end })
+            W:CreateSlider({ Name = "Vitesse sur les murs", Icon = "gauge", Min = 10, Max = 100, Default = 45, Step = 5, Suffix = " %", Flag = "morph.spider_wallspeed",
+                Tooltip = "Vitesse sur un mur, en pourcentage de la vitesse normale.",
+                Callback = function(v) M.SpiderWallSpd = math.clamp(tonumber(v) or 45, 10, 100) / 100 end })
         W:CreateToggle({ Keybind = false, Name = "Regarder vers la caméra", Icon = "camera", Default = false, Flag = "morph.spider_face",
             Tooltip = "Allumé : elle fait toujours face à la caméra et marche de côté, comme un crabe.", Callback = function(v) M.SpiderFace = v and "Camera" or "Move" end })
         W:CreateDropdown({ Name = "Pilote araignée", Icon = "users", Multi = false, Search = false, Flag = "morph.spider_seat",
@@ -70273,7 +70500,7 @@ Feature("Morph Sphere", function(F)
         slider(V, "Spider Fly Speed", "flyspeed", 10, 200, 60, 5, " st/s", nil, function(v) set("FlySpeed", v) end)
         slider(V, "Spider Air Drift", "airdrift", 0, 150, 30, 1, "", "Contrôle en l'air pendant les sauts.", function(v) set("AirDrift", v) end)
 
-        M.BuildStash(ST:CreateBlock({ Name = "Source des toys (Araignée)", Side = "Left" }), "Spider")
+        M.BuildStash(SF["Source"], "Spider", SB)
     end
 
     OnCleanup(function() pcall(Stop, false) end)
