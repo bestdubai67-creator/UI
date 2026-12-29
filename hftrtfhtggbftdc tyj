@@ -1,6 +1,7 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH reach-fixe] Reach + « Parts » : la ligne bleue dessinée par le script est supprimée. Sur une pièce fixe (mur, décor), c'est maintenant la VRAIE prise du jeu (ligne, son, molette ; la pièce ne bouge pas). Non testé en jeu.
 -- [PATCH araignee-murs] Araignée : pieds et articulations posés SUR les murs (plus dedans), corps qui se cabre à l'approche, regard vers le mur = monter / regard opposé = descendre, reste accrochée à l'arrêt, passage du rebord, « Vitesse sur les murs » (45 %). Non testé en jeu.
 -- [PATCH serpent-methode] Morph > Serpent > « Méthode de virage » : « Par défaut » ou « Caméra (x2) » (suit la caméra 2 fois plus vite) + toggle « Souris libre ». Non testé en jeu.
 -- [PATCH sphere-faces] Morph > Sphère : Boule / Diamant / Étoile avancent en basculant d'une face plate à l'autre (toggle « Rouler sur les faces ») ; même moteur pour le Cube (saut non avalé, arrêt contre les murs). Non testé en jeu.
@@ -58256,7 +58257,7 @@ Feature("Grab", function(F)
             if not (p1 and p1.Parent and gp.Parent) then return end
             local tGrab = os.clock()    -- instant du grab (sert au relâchement du type Teleport : 0,15 s plus tard)
             local map = Workspace:FindFirstChild("Map")
-            local inMap = (map and p1:IsDescendantOf(map)) or p1.Parent == Workspace
+            local inMap = (map and p1:IsDescendantOf(map)) or p1.Parent == Workspace or p1 == _G.INVINCIBLE_Shared.FixedGrab   -- [PATCH reach-fixe]
             local model = p1:FindFirstAncestorOfClass("Model")
             local isPlayer = model ~= nil and Players:GetPlayerFromCharacter(model) ~= nil
             local function held() return alive() and gp.Parent ~= nil and p1.Parent ~= nil end
@@ -58725,7 +58726,7 @@ Feature("Grab", function(F)
         TG.On = { Players = true, Toys = true }
         TG.HL = { On = true, Fill = Color3.fromRGB(0, 170, 255), Out = Color3.fromRGB(255, 255, 255), FillT = 0.6, OutT = 0, Walls = true }
         Blk:CreateDropdown({ Name = "Reach + Targets", Icon = "locate-fixed", Multi = true, Search = false, Items = { "Players", "Toys", "Parts" }, Default = { "Players", "Toys" }, Flag = "grab.tp_targets", ShowIf = cond,
-            Tooltip = "Ce que Reach + peut viser : Players = les joueurs · Toys = tous les toys de la map (joueurs, plots, map) · Parts = les pièces NON ancrées ; sur un mur ou le sol (ancrés), un clic accroche la ligne au point visé et un autre clic la lâche (le décor ne bouge pas).",
+            Tooltip = "Ce que Reach + peut viser : Players = les joueurs · Toys = tous les toys de la map (joueurs, plots, map) · Parts = toutes les pièces, avec la vraie prise du jeu. Une pièce fixe (mur, décor) se prend aussi mais reste à sa place. Le Terrain ne se prend pas.",
             Callback = function(v)
                 local set = {}
                 if type(v) == "table" then
@@ -58837,7 +58838,7 @@ Feature("Grab", function(F)
             return cf.Position, cf.LookVector
         end
         local hooked = {}
-        TG.Calls = 0
+        TG.Calls, TG.Clicks = 0, 0
         local function Redirect(orig)
             return function(plr, reach, ...)
                 TG.Calls += 1
@@ -58997,7 +58998,8 @@ Feature("Grab", function(F)
                 if TG.Lock == t then TG.Lock = nil end   -- la prise existe : le clic suivant la lâche normalement
                 env = env or GameEnv()
                 local camPos = Aim3D()
-                if env then env.distance = (part.Position - camPos).Magnitude end
+                local function Held() return (t.Kind == "Parts" and t.Off) and part.CFrame:PointToWorldSpace(t.Off) or part.Position end   -- [PATCH reach-fixe] grande pièce : point cliqué
+                if env then env.distance = (Held() - camPos).Magnitude end
                 local t1 = os.clock()
                 local isPlayer = t.Kind == "Players"
                 local function Mine() return Owned(t.Model) or (not isPlayer and not part.Anchored and part.ReceiveAge == 0) end   -- [PATCH reach-hold] certains toys n'ont pas de PartOwner
@@ -59012,7 +59014,7 @@ Feature("Grab", function(F)
                 pcall(S.Stop)
                 sh.TpGrabbing = nil
                 local rc, re = Remote("CreateGrabLine"), Remote("ExtendGrabLine")
-                local len = env and (part.Position - Aim3D()).Magnitude or normal or 20
+                local len = env and (Held() - Aim3D()).Magnitude or normal or 20
                 if env then env.distance = len end
                 local grab = gp:FindFirstChild("GrabPart")
                 if rc and grab then rc:FireServer(part, part.CFrame:ToObjectSpace(CFrame.new(grab.Position))) end
@@ -59043,11 +59045,11 @@ Feature("Grab", function(F)
             while alive() and Has("Reach +") and Workspace:FindFirstChild("GrabParts") do task.wait(0.1) end
             TG.ShieldOff()
         end
-        -- [PATCH reach-pen] « Parts » sur une pièce ANCRÉE (mur, sol) : le jeu ne peut pas la prendre, on y pose seulement une LIGNE.
-        -- 1 clic = ligne accrochée au point cliqué, 1 clic = retirée. La forme « Dessin » la compte comme une ligne tenue.
-        local function PenHit()
+        -- [PATCH reach-fixe] « Parts » sur une pièce FIXE (mur, décor) : le jeu refuse une pièce ancrée. On la désancre CHEZ TOI le temps de la prise,
+        -- on la maintient exactement à sa place, et c'est le GrabbingScript du jeu qui la prend (sa ligne, son son, sa molette, son relâché). Plus aucune ligne dessinée par le script.
+        local function FixedFind()
             local head = LP.Character and LP.Character:FindFirstChild("Head")
-            if not head then return end
+            if not head then return nil end
             local origin, look = Aim3D()
             local skip = { LP.Character }
             local params = RaycastParams.new()
@@ -59055,54 +59057,79 @@ Feature("Grab", function(F)
             for _ = 1, 16 do
                 params.FilterDescendantsInstances = skip
                 local res = Workspace:Raycast(origin, look * (TG.Max + 150), params)
-                if not res or (res.Position - head.Position).Magnitude > TG.Max then return end
+                if not res or (res.Position - head.Position).Magnitude > TG.Max then return nil end
                 local p = res.Instance
-                local base = p.AssemblyRootPart
-                if p:IsA("Terrain") or ((p.Anchored or (base and base.Anchored)) and p.Transparency < 0.95) then return res end
-                if p.Transparency < 0.95 then return end   -- un objet mobile devant : pas une surface
-                table.insert(skip, p)
+                if p:IsA("Terrain") then return nil end   -- le Terrain n'est pas une pièce : rien à prendre
+                if p.Transparency < 0.95 then
+                    local base = p.AssemblyRootPart
+                    if not (p.Anchored or (base and base.Anchored)) then return nil end   -- un objet mobile devant
+                    return { Kind = "Fixed", Model = p, Part = p, Hit = p, Pos = res.Position, Off = p.CFrame:PointToObjectSpace(res.Position) }
+                end
+                table.insert(skip, p)   -- mur / zone invisible : on regarde derrière
             end
+            return nil
         end
-        function TG.PenOff()
-            local pen = TG.Pen
-            if not pen then return end
-            TG.Pen, _G.INVINCIBLE_Shared.PenLine = nil, nil
-            local line = Remote("DestroyGrabLine")
-            if line and pen.Part and pen.Part.Parent then pcall(function() line:FireServer(pen.Part) end) end
-            for _, o in ipairs({ pen.Beam, pen.A0, pen.A1 }) do o:Destroy() end
+        function TG.FixedRestore()
+            local f = TG.Fixed
+            if not f then return end
+            TG.Fixed = nil
+            _G.INVINCIBLE_Shared.FixedGrab = nil
+            for _, c in ipairs(f.Conns) do c:Disconnect() end
+            local p = f.Part
+            pcall(function()
+                p.Anchored = f.Anchored
+                p.CFrame = f.CF
+                p.AssemblyLinearVelocity, p.AssemblyAngularVelocity = f.Lin, f.Ang   -- tapis roulants : vitesse d'origine
+            end)
         end
-        function TG.PenStep()
-            local pen = TG.Pen
-            if not pen then return end
+        function TG.FixedOpen(part)
+            TG.FixedRestore()
+            local f = { Part = part, CF = part.CFrame, Anchored = part.Anchored, Lin = part.AssemblyLinearVelocity, Ang = part.AssemblyAngularVelocity, Conns = {} }
+            local function Pin()   -- tant que tu la tiens, elle ne doit pas bouger d'un poil chez toi
+                local base = part.AssemblyRootPart
+                if part.Anchored or (base and base.Anchored) then return end
+                part.CFrame = f.CF
+                part.AssemblyLinearVelocity, part.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+            end
+            TG.Fixed = f
+            _G.INVINCIBLE_Shared.FixedGrab = part   -- lu par les types de grab : traitée comme la map
+            f.Conns[1] = _TrackConn(RunService.Stepped:Connect(Pin))
+            f.Conns[2] = _TrackConn(RunService.Heartbeat:Connect(Pin))
+            part.Anchored = false
+            Pin()
+            return f
+        end
+        local function FixedGrab(t, handler)
             local char = LP.Character
             local hum = char and char:FindFirstChildOfClass("Humanoid")
-            if not (alive() and Has("Reach +") and char == pen.Char and hum and hum.Health > 0) then TG.PenOff() return end
-            local arm = char:FindFirstChild("Right Arm") or char:FindFirstChild("RightHand") or char:FindFirstChild("Head")
-            if arm then pen.A0.WorldPosition = (arm.CFrame * CFrame.new(0, -arm.Size.Y / 2, 0)).Position end
-            -- [PATCH reach-pen-accroche] comme un toy tenu : le bout reste sur le point pris, et suit la pièce si elle bouge
-            local part = pen.Part
-            if not part.Parent then TG.PenOff() return end
-            pen.A1.WorldPosition = part.CFrame:PointToWorldSpace(pen.Off)
-            local line = Remote("CreateGrabLine")
-            if line and not pen.Sent then   -- un seul envoi : la ligne est fixée à la pièce pour les autres aussi
-                pen.Sent = true
-                pcall(function() line:FireServer(part, CFrame.new(pen.Off)) end)
-            end
-        end
-        function TG.PenOn()
-            local res = TG.On.Parts and PenHit()
-            if not res then return false end
-            local a0, a1, beam = Instance.new("Attachment"), Instance.new("Attachment"), Instance.new("Beam")
-            a0.Parent, a1.Parent = Workspace.Terrain, Workspace.Terrain
-            beam.Name = "INV_PenBeam"   -- pas « GrabBeam » : l'Anti Lag ne doit pas la compter
-            beam.Attachment0, beam.Attachment1, beam.FaceCamera = a0, a1, true
-            beam.Width0, beam.Width1, beam.Color = 0.12, 0.12, ColorSequence.new(TG.HL.Fill)
-            beam.Parent = Workspace.Terrain
-            TG.Pen = { A0 = a0, A1 = a1, Beam = beam, Char = LP.Character,
-                Part = res.Instance, Off = res.Instance.CFrame:PointToObjectSpace(res.Position) }
-            _G.INVINCIBLE_Shared.PenLine = beam
-            TG.PenStep()
-            return true
+            local part = t.Part
+            if not (hum and hum.Health > 0 and part.Parent) then return end
+            local function Valid() return alive() and Has("Reach +") and part.Parent and char.Parent and hum.Health > 0 and not TG.Cancel end
+            local f
+            local ok, err = pcall(function()
+                f = TG.FixedOpen(part)
+                for _ = 1, 2 do RunService.RenderStepped:Wait() end   -- le jeu relit sa visée et voit la pièce prenable
+                if not Valid() then return end
+                TG.ShieldOn()   -- le serveur ne donne pas la propriété d'une pièce fixe : il ne doit pas couper ta prise
+                local gp = CallGameGrab(handler)
+                if not gp then
+                    if Valid() then Say("Le jeu a refusé de prendre cette pièce.") end
+                    return
+                end
+                if TG.Lock == t then TG.Lock = nil end   -- la prise existe : le clic suivant la lâche normalement
+                local env = GameEnv()
+                if env then   -- longueur de la ligne = jusqu'au point cliqué (pas jusqu'au centre d'un grand mur)
+                    env.distance = (part.CFrame:PointToWorldSpace(t.Off) - Aim3D()).Magnitude
+                    local re = Remote("ExtendGrabLine")
+                    if re then re:FireServer(env.distance) end
+                end
+                local t1, clicks = os.clock(), TG.Clicks
+                while Valid() and gp.Parent do task.wait() end
+                if not gp.Parent and os.clock() - t1 < 0.3 and TG.Clicks == clicks then Say("Le jeu a lâché la pièce tout seul.") end
+            end)
+            if not ok then warn("[INVINCIBLE Reach + fixe] " .. tostring(err)) end
+            if f and TG.Fixed == f then TG.FixedRestore() end
+            if not Workspace:FindFirstChild("GrabParts") then TG.ShieldOff() end
         end
         local function OnClick(_, state)
             local pass = Enum.ContextActionResult.Pass
@@ -59116,15 +59143,21 @@ Feature("Grab", function(F)
             end
             TG.SinkEnd = false
             if not (alive() and Has("Reach +")) then return pass end
+            TG.Clicks += 1
             if TG.Lock then TG.Cancel, TG.SinkEnd = true, true return Enum.ContextActionResult.Sink end   -- reclic pendant l'attente = annuler
             local win = F.Library and F.Library.Window
             if win and win.Open then return pass end
-            if TG.Pen then TG.PenOff() TG.SinkEnd = true return Enum.ContextActionResult.Sink end   -- [PATCH reach-pen] 2e clic : ligne retirée
             if Workspace:FindFirstChild("GrabParts") then return pass end
             local t = TG.Find()   -- cherchée maintenant : la cible est prise au premier clic
             if not t then
-                if TG.PenOn() then TG.SinkEnd = true return Enum.ContextActionResult.Sink end   -- [PATCH reach-pen]
-                return pass
+                local fixed = TG.On.Parts and FixedFind()   -- [PATCH reach-fixe]
+                if not fixed then return pass end
+                TG.Lock, TG.Cancel, TG.SinkEnd = fixed, false, true
+                task.spawn(function()
+                    pcall(FixedGrab, fixed, OnClick)
+                    if TG.Lock == fixed then TG.Lock = nil end
+                end)
+                return Enum.ContextActionResult.Sink
             end
             t.Part = (not t.Hit.Anchored) and t.Hit or t.Part
             local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -59169,7 +59202,6 @@ Feature("Grab", function(F)
             pcall(Cross, (far and far.Value) and 30 or 20)
         end
         RunService:BindToRenderStep("INV_ReachLight", Enum.RenderPriority.Last.Value + 2, function()
-            TG.PenStep()   -- [PATCH reach-pen]
             if not (alive() and Has("Reach +")) then TG.Paint(nil) CrossRestore() return end
             task.spawn(EnsureHook)
             if Workspace:FindFirstChild("GrabParts") then TG.Paint(TG.Held) return end
@@ -59212,7 +59244,7 @@ Feature("Grab", function(F)
             RunService:UnbindFromRenderStep("INV_ReachScroll")
             CrossRestore()
             TG.ShieldOff()
-            TG.PenOff()
+            TG.FixedRestore()
             CAS:UnbindAction("INV_ReachGrab")
             Unhook()
             _G.INVINCIBLE_Shared.TpGrabbing = nil
@@ -98702,7 +98734,7 @@ tunisie turquie ukraine uruguay vietnam allemagne argentine australie indonesie 
         end
         local function Grab(plr)   -- « GrabParts » : la ligne du joueur tient quelque chose
             if plr == LP then
-                return workspace:FindFirstChild("GrabParts") or (_G.INVINCIBLE_Shared and _G.INVINCIBLE_Shared.PenLine)
+                return workspace:FindFirstChild("GrabParts")
             end
             local c = plr.Character
             return c and c:FindFirstChild("GrabParts")
