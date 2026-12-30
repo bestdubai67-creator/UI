@@ -1,6 +1,12 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH pose-pallet / snake-pick] Poses : pallet de ragdoll centrée à plat sur le torse (aussi depuis ton plot), seulement sur les joueurs qui ont écrit « pose ok » (PNJ inchangés). Serpent : choix de la tête au clic réparé. Non testé en jeu.
+-- [PATCH retake-invisible] Morph > Rider Drive coupé (sphère / cube / voiture) : reprise du contrôle sans TP à l'écran, ton perso reste où il est, le serveur te voit dans le morph. Non testé en jeu.
+-- [PATCH morph-tp-invisible] Morph : toggle « Player Pallet » (+ « Pallet Offset ») retiré, plus aucune pallet spawnée toute seule par la sphère. Position « triche » remise en place avant la caméra ; plus de vrai TP de secours sur le bouton « Charger ». Non testé en jeu.
+-- [PATCH araignee-pieds] Araignée : pieds au sol (rayon vertical de secours, inclinaison réduite, surfaces solides seulement), pattes adaptées au nombre et à la longueur des toys. Non testé en jeu.
+-- [PATCH araignee-rebord] Araignée : les rayons ignorent les toys du morph ; en haut d'un mur le corps penche à l'avance, les pattes cherchent le dessus, passage du rebord en arc. Non testé en jeu.
+-- [PATCH morph-source-seule] Morph : plus aucun toy du corps spawné tout seul (seulement ceux de « Source ») ; « Grab Type » et « Aura Radius » passés dans l'onglet « Source » ; tête du serpent prise dans son corps. Seuls les rails de voiture (si activés) spawnent encore. Non testé en jeu.
 -- [PATCH snake-wall-smooth] Serpent : montée des murs anticipée et progressive (« Transition des murs »). Non testé en jeu.
 -- [PATCH snake-attach] Serpent : toi, le pilote et les passagers êtes accrochés au toy (position et rotation suivies). Non testé en jeu.
 -- [PATCH snake-jumpoff / snake-tp / snake-blacklist] Serpent : « Saut = descendre », petit TP invisible pour prendre pilote / passagers trop loin, black-list multi-choix. Non testé en jeu.
@@ -63796,19 +63802,19 @@ Feature("Morph Sphere", function(F)
     end
 
     function SpawnMissing()
-        local gc = M.GrabCfg and M.GrabCfg[M.Shape or "Sphere"]         -- [PATCH morph-source-v2] Aura / Click : aucun toy spawné
-        if gc and gc.Type ~= "None" and M.On then M.GrabMode = true return end
-        if M.Spawning or M.Feeding or M.GrabMode or not M.On or #M.Models >= M.Count or not remotesOK then return end     -- [PATCH plot-feed] pas de spawn pendant le convoi
+        if not M.On then return end
+        if not M.PlotRun then M.GrabMode = true end                     -- [PATCH morph-source-seule] le corps vient uniquement de « Source »
+        if not (M.Shape == "Car" and M.CarRails and (M.RailToy or "") ~= "" and os.clock() >= (M.RailSkipT or 0) and FreeSlot(true)) then return end
+        if M.Spawning or M.Feeding or #M.Models >= M.Count or not remotesOK then return end     -- [PATCH plot-feed] pas de spawn pendant le convoi
         M.Spawning = true
         local gen = M.Gen
         task.spawn(_CL("Morph Sphere@@L [spawn] SpawnMissing", function()
-            while alive() and M.On and not M.GrabMode and gen == M.Gen and #M.Models < M.Count do
+            while alive() and M.On and gen == M.Gen and #M.Models < M.Count do
                 local isRail, nextSlot = false, nil                      -- [PATCH car-rails-first] échelles EN PREMIER (sauf pause après des échecs), puis plateforme / roues
                 if os.clock() >= (M.RailSkipT or 0) and (M.RailToy or "") ~= "" then
                     nextSlot = FreeSlot(true)
                     isRail = nextSlot ~= nil
                 end
-                if not nextSlot then nextSlot = FreeSlot(false) isRail = false end
                 if not nextSlot then break end
                 local toyName = isRail and M.RailToy or M.Toy
                 local toy, adopted                                       -- [PATCH plot-prep] d'abord les toys déjà chargés dans TON plot
@@ -63857,7 +63863,7 @@ Feature("Morph Sphere", function(F)
                 end
             end
             M.Spawning = false
-            if alive() and M.On and gen == M.Gen and #M.Models < M.Count then
+            if alive() and M.On and gen == M.Gen and #M.Models < M.Count and FreeSlot(true) then
                 task.delay(0.5, _CL("Morph Sphere@@L [delay] SpawnMissing", SpawnMissing))
             end
         end))
@@ -63995,7 +64001,6 @@ Feature("Morph Sphere", function(F)
         local ch = LP.Character
         if ch then list[#list + 1] = ch end
         for _, m in ipairs(M.Models) do list[#list + 1] = m end
-        for _, r in pairs(M.SPPal or {}) do if r and r.Model then list[#list + 1] = r.Model end end   -- [PATCH sphere-pallet] la pallet du joueur n'est pas « absorbée »
         absOP.FilterDescendantsInstances = list
     end
     function M.AbsIsToyFolder(par)                            -- dossier qui contient des toys : <Nom>SpawnedInToys, PlotItems.<plot>
@@ -64221,7 +64226,10 @@ Feature("Morph Sphere", function(F)
         local list = { core, char }
         local inv = Workspace:FindFirstChild(LP.Name .. "SpawnedInToys")
         if inv then list[#list + 1] = inv end
+        for _, m in ipairs(M.Models) do list[#list + 1] = m end      -- [PATCH araignee-rebord] toys pris dans le plot / la map compris
+        if M.SnakeHeadRec then list[#list + 1] = M.SnakeHeadRec.Model end
         rayParams.FilterDescendantsInstances = list
+        M.SpiderParams = rayParams
     end
 
     -- [PATCH morph-wall-air-speed] mur le plus proche autour de la boule (8 directions à plat + ta direction) : renvoie sa normale (côté boule) ou nil. Murs = surfaces raides (|Normal.Y| < 0,6)
@@ -65305,7 +65313,7 @@ Feature("Morph Sphere", function(F)
             if p and p.Parent then pcall(function() p.CanCollide = c end) end
         end
         table.clear(M.CharState)
-        if rider and M.Shape ~= "Car" then pcall(M.RiderStepOut, core, root, char) end   -- [PATCH rider-all] sphère / cube : tu sors à côté (le noyau est solide)
+        if rider and M.Shape ~= "Car" and not M.RetakeGhost then pcall(M.RiderStepOut, core, root, char) end   -- [PATCH rider-all] sphère / cube : tu sors à côté (le noyau est solide)
         if rider then
             if M.Shape ~= "Car" then Say("Rider Drive : tu es libre. Le joueur choisi (capturé dès qu'il est à moins de 27 studs de toi) pilote la " .. (M.IsCube() and "cube" or "sphère") .. ".", "Success", 5) else
             Say("Rider Drive : tu es libre, la plateforme est solide. Le joueur choisi (capturé dès qu'il est à moins de 27 studs de toi) conduit.", "Success", 5) end
@@ -65313,11 +65321,13 @@ Feature("Morph Sphere", function(F)
         M.ParkPromptMake(core)
         Say("Voiture garée : les toys restent chargés. Remonte avec E près de la voiture (prompt visible que par toi) ou avec la touche de « Park Car ».", "Success", 5)
         end
+        M.RetakeGhost = false
         return true
     end
 
     function M.Unpark()
         if not M.Parked then return end
+        local wasRiderDrive = M.RiderFree == true                    -- [PATCH retake-invisible]
         M.Parked = false
         M.RiderFree = false                                              -- [PATCH car-rider]
         if M.SeatMeOn then pcall(M.SeatMeRestore) end                    -- [PATCH car-seat-me]
@@ -65344,9 +65354,13 @@ Feature("Morph Sphere", function(F)
             local cam0 = Workspace.CurrentCamera
             if cam0 and M.Pivot then pcall(function() cam0.CameraSubject = M.Pivot end) end
             local cf1 = core.CFrame * CFrame.new(0, M.SeatY, 0)
-            if _G.INVINCIBLE_Shared and _G.INVINCIBLE_Shared.AntiGrabActive then _G.INVINCIBLE_Shared.PendingTeleportCF = cf1 end
-            root.CFrame = cf1
-            root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+            if wasRiderDrive then
+                M.RetakeGhost = true                                  -- [PATCH retake-invisible] le serveur te voit dedans, ton perso reste où il est
+            else
+                if _G.INVINCIBLE_Shared and _G.INVINCIBLE_Shared.AntiGrabActive then _G.INVINCIBLE_Shared.PendingTeleportCF = cf1 end
+                root.CFrame = cf1
+                root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+            end
             M.Clock = os.clock()
             Say("Contrôle repris.", "Success", 2)
             return
@@ -65366,9 +65380,13 @@ Feature("Morph Sphere", function(F)
         local cam = Workspace.CurrentCamera
         if cam and M.Pivot then pcall(function() cam.CameraSubject = M.Pivot end) end
         local cf0 = core.CFrame * (M.CarSeat == "Inside" and CFrame.new(0, 0, 0) or M.CarSeatCF)
-        if _G.INVINCIBLE_Shared and _G.INVINCIBLE_Shared.AntiGrabActive then _G.INVINCIBLE_Shared.PendingTeleportCF = cf0 end
-        root.CFrame = cf0                                            -- tu remontes dans la voiture (la boucle principale te garde assis ensuite)
-        root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+        if wasRiderDrive then
+            M.RetakeGhost = true                                      -- [PATCH retake-invisible]
+        else
+            if _G.INVINCIBLE_Shared and _G.INVINCIBLE_Shared.AntiGrabActive then _G.INVINCIBLE_Shared.PendingTeleportCF = cf0 end
+            root.CFrame = cf0                                        -- tu remontes dans la voiture (la boucle principale te garde assis ensuite)
+            root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+        end
         M.Clock = os.clock()
         Say("Contrôle repris.", "Success", 2)
     end
@@ -65428,7 +65446,7 @@ Feature("Morph Sphere", function(F)
                 M.RiderTargetByShape[shape] = (typeof(sel) == "Instance" and sel:IsA("Player") and sel ~= LP) and sel or nil
             end })
         M.RiderTGs[shape] = block:CreateToggle({ Keybind = false, Name = "Rider Drive", Icon = "users", Default = false, Flag = "morph." .. low .. "_rider",
-            Tooltip = "ON : le Rider pilote à ta place (direction = où va son perso, saut = son saut, aucun boost). Toi tu es libéré : ton perso est posé à côté, caméra et perso normaux. OFF : tu reprends le contrôle (tu retournes dedans).",
+            Tooltip = "ON : le Rider pilote à ta place (direction = où va son perso, saut = son saut, aucun boost). Toi tu es libéré : ton perso est posé à côté, caméra et perso normaux. OFF : tu reprends le contrôle sans TP à ton écran (ton perso reste où il est, le serveur te voit dedans).",
             Callback = function(on)
                 local function off() task.defer(_CL("Morph Rider@@L [defer] off", function() pcall(function() M.RiderTGs[shape]:Set(false) end) end)) end
                 if on then
@@ -65516,6 +65534,7 @@ Feature("Morph Sphere", function(F)
         local cf0 = core.CFrame * CFrame.new(x, top + 3.5, z)
         if _G.INVINCIBLE_Shared and _G.INVINCIBLE_Shared.AntiGrabActive then _G.INVINCIBLE_Shared.PendingTeleportCF = cf0 end
         if M.SeatMeOn then M.SeatMeRel, M.SeatMeSlot = CFrame.new(x, top + 1.5, z), nil end   -- assis : on garde cette place
+        M.RetakeGhost, M.PZSpoofCF = false, nil
         root.CFrame = cf0
         root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = core.AssemblyLinearVelocity, Vector3.zero
         pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
@@ -65608,7 +65627,7 @@ Feature("Morph Sphere", function(F)
         local hasInput = dir.Magnitude > 0.01
         M.SpiderNear = nil                                          -- [PATCH araignee-murs] mur devant : elle ralentit et commence à se cabrer
         if M.Shape == "Spider" and M.SpiderWall and not M.Fly and hasInput and M.SpiderGeo then
-            local far = M.SpiderGeo.H + M.SpiderGeo.Reach
+            local far = M.SpiderGeo.H + M.SpiderGeo.Reach * 1.2
             local hit = Workspace:Raycast(cpos, dir.Unit * far, rayParams)
             if hit and math.abs(hit.Normal.Y) < 0.6 and dir.Unit:Dot(-hit.Normal) > 0.35 then
                 local t = math.clamp((far - hit.Distance) / math.max(far - (R0 + 2.5), 1), 0, 1)
@@ -65682,6 +65701,16 @@ Feature("Morph Sphere", function(F)
             local along = lv0 - wallN * lv0:Dot(wallN)
             along = along:Lerp(wdir * sp, kk)
             core.AssemblyLinearVelocity = along - wallN * (M.WallStick or 14)                                    -- plaquée contre le mur
+        end
+
+        M.SpiderLedge = nil                                          -- [PATCH araignee-rebord]
+        if M.Shape ~= "Spider" then
+            M.SpiderMount = nil
+        elseif M.SpiderMount then
+            M.SpiderMountStep(core, cpos, R0, dir, dt, now)
+            M.SpiderClimb = nil
+        elseif wdir then
+            M.SpiderApproach(cpos, R0, wallN, wdir, M.Speed * (M.SpiderWallSpd or 0.45), now)
         end
 
         -- [PATCH araignee-murs] plus de mur alors qu'elle montait : petit élan pour passer par-dessus le rebord
@@ -65796,7 +65825,10 @@ Feature("Morph Sphere", function(F)
         end
         if parked then                                               -- [PATCH car-park] perso libre : on ne le touche pas ; sa vraie position reste la référence du spoof Player Zone
             if M.Shape == "Car" then M.SeatMeStep(core, cf, root, hum, now) end                   -- [PATCH car-seat-me]
-            if not M.PZSpoofCF then M.PZWant = root.CFrame end
+            if not M.PZSpoofCF and not (_G.INVINCIBLE_Shared.RealPos and _G.INVINCIBLE_Shared.RealPos()) then M.PZWant = root.CFrame end
+        elseif M.RetakeGhost then                                    -- [PATCH retake-invisible]
+            if not M.PZSpoofCF and not (_G.INVINCIBLE_Shared.RealPos and _G.INVINCIBLE_Shared.RealPos()) then M.PZWant = root.CFrame end
+            M.PZSpoofCF, M.PZSpoofT = want, now
         else
         root.CFrame = want
         root.AssemblyLinearVelocity = lv
@@ -65925,6 +65957,7 @@ Feature("Morph Sphere", function(F)
     end
 
     local function NoClipStep()                                    -- Stepped = avant la physique : l'Humanoid remet CanCollide à true à chaque pas
+        if M.RetakeGhost then return end                             -- [PATCH retake-invisible]
         if M.Parked then                                           -- [PATCH car-park] garée : perso normal (sinon il tomberait à travers le sol)
             if M.SeatMeOn and M.SeatMe then                        -- [PATCH car-seat-fix] assis sur la planche : le Humanoid remet CanCollide à true à CHAQUE pas de physique -> on le recoupe avant la physique (sinon ton corps se bat contre les toys de la plateforme et la voiture se fige)
                 local c0 = LP.Character
@@ -65961,11 +65994,14 @@ Feature("Morph Sphere", function(F)
             M.Stash, M.StashReady = false, false
             if M.StashReset then pcall(M.StashReset) end
         end
+        if M.PZRestore then pcall(M.PZRestore) end                   -- [PATCH morph-tp-invisible]
         local wasOn = M.On
         M.On = false
         if M.SnakeEnd then pcall(M.SnakeEnd) end                     -- [PATCH serpent-tete-pilote] joueurs lâchés, tête rendue
         local wasParked = M.Parked == true                           -- [PATCH car-park]
         local wasRider = M.RiderFree == true                         -- [PATCH car-rider]
+        local wasGhost = M.RetakeGhost == true                       -- [PATCH retake-invisible]
+        M.RetakeGhost = false
         if M.SeatMeOn then pcall(M.SeatMeRestore) end                -- [PATCH car-seat-me]
         M.Parked = false
         M.RiderFree = false
@@ -65978,7 +66014,7 @@ Feature("Morph Sphere", function(F)
         local wasCar = M.Shape == "Car"                              -- [PATCH morph-car]
         local wasSnake = M.Shape == "Snake"                          -- [PATCH morph-serpent]
         local wasSpider = M.Shape == "Spider"
-        M.SpiderSt, M.SpiderUp = nil, nil
+        M.SpiderSt, M.SpiderUp, M.SpiderMount, M.SpiderLedge = nil, nil, nil, nil
         local wasCube = M.Shape == "Cube" or wasCar or wasSnake or wasSpider      -- [PATCH morph-cube] retour aux réglages de la sphère
         M.SnakeTrail, M.SnakeUp = nil, nil
         if wasCube then
@@ -66020,7 +66056,7 @@ Feature("Morph Sphere", function(F)
         table.clear(M.CharState)
 
         -- le perso ressort de la sphère : posé sur le sol sous la boule
-        if root and root.Parent and hum and hum.Parent and hum.Health > 0 and endPos and not wasParked then      -- [PATCH car-park] garée : tu restes là où tu es
+        if root and root.Parent and hum and hum.Parent and hum.Health > 0 and endPos and not wasParked and not wasGhost then      -- [PATCH car-park] garée : tu restes là où tu es
             pcall(function()
                 local ground
                 rayParams.FilterDescendantsInstances = { char, core }
@@ -66169,7 +66205,8 @@ Feature("Morph Sphere", function(F)
     M.ResumeCfg = M.ResumeCfg or { Sphere = true, Cube = true, Car = true, Snake = true, Spider = true }
     M.ResumeLog = M.ResumeLog or {}
     function M.DeathStop(deadChar)
-        local shape = (M.On and not M.Stash and not M.GrabMode) and (M.Shape or "Sphere") or nil   -- [PATCH morph-graball] pas de relance avec des toys spawnés
+        local shape = (M.On and not M.Stash) and (M.Shape or "Sphere") or nil
+        local prev = shape and M.GrabKeep and M.GrabKeep() or {}   -- [PATCH morph-source-seule] toys à reprendre après le respawn
         Stop(true)
         if not shape or not M.ResumeCfg[shape] then return end
         local now = os.clock()
@@ -66193,6 +66230,8 @@ Feature("Morph Sphere", function(F)
                         if tg then
                             M.ResumeT = os.clock()                       -- pas de rappel « RESET » : tu viens de le faire
                             pcall(function() tg:Set(true) end)
+                            task.wait(0.5)
+                            M.GrabBack(shape, prev)
                         end
                         return
                     end
@@ -66208,13 +66247,14 @@ Feature("Morph Sphere", function(F)
         if not (char and root and hum and hum.Health > 0) then Say("Personnage introuvable ou mort : attends le respawn.", "Warning") return false end
         if not remotesOK then Say("Remotes du jeu introuvables (SpawnToy / DestroyToy / SetNetworkOwner).", "Warning", 5) return false end
         if M.On then return true end
+        M.RetakeGhost = false
         M.StopMode = (M.StopModeCfg and M.StopModeCfg[M.Shape or "Sphere"]) or M.StopMode      -- [PATCH morph-per-tab] « On Stop » propre à chaque onglet
         M.Gen += 1
         M.On = true
         M.Clock, M.Boost, M.LastJump, M.FilterT, M.NC, M.SafeT = nil, 0, 0, 0, 0, 0
         M.CubeFlip = nil
         M.SnakeTrail, M.SnakeUp = nil, nil                          -- [PATCH morph-serpent]
-        M.SpiderSt, M.SpiderUp = nil, nil
+        M.SpiderSt, M.SpiderUp, M.SpiderMount, M.SpiderLedge = nil, nil, nil, nil
         M.CarSpin, M.CarSteer = 0, 0                                -- [PATCH morph-car]
         M.CarUp = nil                                               -- [PATCH car-tilt]
         M.CarSteerSm, M.CarAccSm, M.CarVfPrev = nil, nil, nil       -- [PATCH car-physics]
@@ -66331,6 +66371,10 @@ Feature("Morph Sphere", function(F)
         keep(hum.Died:Connect(_CB("Morph Sphere@@L [event] Died", function() M.DeathStop(char) end)))
 
         SpawnMissing()
+        local gcfg = M.GrabCfg and M.GrabCfg[M.Shape or "Sphere"]
+        if gcfg and gcfg.Type == "None" and not M.GrabBusy then
+            Say("Morph vide : onglet « Source » > « Grab All Toys », ou Grab Type Aura / Click.", "Info", 5)
+        end
         if M.Shape == "Spider" then
             Say("Araignée activée : ZQSD / WASD = marcher · Espace = sauter · Ctrl = boost · Shift = frein.", "Success", 4)
         elseif M.Shape == "Snake" then
@@ -66553,21 +66597,13 @@ Feature("Morph Sphere", function(F)
         local dgl = ge and ge:FindFirstChild("DestroyGrabLine")
         local _, root = Char()
         if not (cgl and sno and dgl and root and part and part.Parent) then return false end
-        -- [PATCH load-silent] plus de TP : trop loin du bouton (≥ 31 studs) -> position « triche » (méthode SNO de Resonance) pendant TOUTE la tenue
-        local S, tpBack
+        -- [PATCH morph-tp-invisible] trop loin du bouton (≥ 31 studs) -> position « triche » seulement ; si elle est occupée on attend, jamais de vrai TP
+        local S
         if (root.Position - part.Position).Magnitude >= 31 then
-            S = SpoofBegin(CFrame.new(part.Position - Vector3.new(0, 22, 0)))
-            if S then
-                _SW("Morph Sphere@@L [Heartbeat:Wait] btn spoof", RunService.Heartbeat)()   -- 1 frame : le serveur reçoit la position « triche »
-            else
-                -- [PATCH load-fix] position « triche » indisponible (déjà utilisée par autre chose / helper absent) : avant, la grab line partait de TROP LOIN et ne faisait rien.
-                -- Maintenant : petit TP devant le bouton, tenue, puis retour fiable à ta position.
-                tpBack = root.CFrame
-                TpTo(StandBefore(part, Enum.NormalId.Front))
-                PWait(0.3)
-                local _, r2 = Char()
-                root = r2 or root
-            end
+            local shB = _G.INVINCIBLE_Shared
+            S = shB.SpoofAcquire and shB.SpoofAcquire(CFrame.new(part.Position - Vector3.new(0, 22, 0)), 3) or nil
+            if not S then return false end
+            _SW("Morph Sphere@@L [Heartbeat:Wait] btn spoof", RunService.Heartbeat)()   -- 1 frame : le serveur reçoit la position
         end
         BH.Holding = true
         pcall(function()
@@ -66583,7 +66619,6 @@ Feature("Morph Sphere", function(F)
         pcall(function() dgl:FireServer(part) end)                                                       -- relâche
         BH.Holding = false
         if S then S.Stop() end                                                                           -- ton perso est déjà à sa vraie place (jamais bougé)
-        if tpBack then M.ReturnTo(tpBack) end                                                            -- [PATCH load-fix]
         return true
     end
     local function LoadFromSlot(g)
@@ -66620,11 +66655,13 @@ Feature("Morph Sphere", function(F)
             end
         else                                                                       -- autres types de bouton (prompt / clic / interface) : petit TP, appui, retour
             local stand = t.Part and StandBefore(t.Part, t.Face) or nil
-            -- [PATCH short-tp-spoof] petit TP devant le bouton = position « triche » (méthode SNO de Resonance) : le serveur te voit devant, ton perso ne bouge pas chez toi
+            -- [PATCH morph-tp-invisible] le serveur te voit devant le bouton, ton perso ne bouge pas chez toi
             local shT = _G.INVINCIBLE_Shared
-            local S2 = (stand and shT and shT.SpoofBegin) and shT.SpoofBegin(stand) or nil
+            local S2
             if stand then
-                if S2 then PWait(0.3) else TpTo(stand) PWait(0.3) end
+                S2 = shT.SpoofAcquire and shT.SpoofAcquire(stand, 3) or nil
+                if not S2 then Say("Position invisible occupée : réessaie dans quelques secondes.", "Warning", 4) return false end
+                PWait(0.3)
             end
             Say("Appui maintenu sur « Charger " .. tostring(M.LoadSlot) .. " »…", "Info", 3)
             local pr = t.Kind == "Prompt" and t.Obj or nil
@@ -66638,7 +66675,7 @@ Feature("Morph Sphere", function(F)
                 if c == 0 and os.clock() - repress > ((pr and pr.HoldDuration or 0) + 2.5) then repress = os.clock() PressOnce(t) end
             end
             if pr then pcall(function() pr:InputHoldEnd() end) end
-            if S2 then S2.Stop() elseif back then M.ReturnTo(back) end
+            if S2 then S2.Stop() end
         end
         if not done then
             Say("Aucun toy chargé (toys avant : " .. nBefore .. " · nouveaux : " .. newCount() .. ") · bouton : " .. t.Obj:GetFullName() .. ". Vérifie « Numéro du slot » (" .. tostring(M.LoadSlot) .. ") et que ce slot contient des toys.", "Warning", 8)
@@ -66653,7 +66690,7 @@ Feature("Morph Sphere", function(F)
         local char, root, hum = Char()
         if not (char and root and hum and hum.Health > 0 and part and part.Parent) then return false end
         if IsPartOwner(part) then return true end
-        if not (force or (root.Position - part.Position).Magnitude >= 31) then return TakeOwnership(part, window) end     -- à portée : grab normal
+        if not (force or M.RetakeGhost or (root.Position - part.Position).Magnitude >= 31) then return TakeOwnership(part, window) end     -- à portée : grab normal
         local S = SpoofBegin(CFrame.new(SnoPredict(part) - Vector3.new(0, 22, 0)))
         if not S then return TakeOwnership(part, window) end
         local t0 = os.clock()
@@ -67023,8 +67060,10 @@ Feature("Morph Sphere", function(F)
         Callback = function()
             if not M.On then Say("Active d'abord Sphere Morph.", "Warning", 2) return end
             M.Gen += 1
-            ClearToys()
+            local prev = M.GrabKeep()
+                ClearToys()
             SpawnMissing()
+                M.GrabBack("Sphere", prev)
         end })
 
     -- ───── [PATCH morph-stash] STASH : les toys spawnent dans TON plot puis sont rangés à la position de stockage (la même que le Stash de Create Forms) ─────
@@ -67168,6 +67207,24 @@ Feature("Morph Sphere", function(F)
             return true
         end
 
+        -- [PATCH morph-source-seule] mémorise les toys pris puis reprend les mêmes
+        function M.GrabKeep()
+            local set = {}
+            for _, m in ipairs(M.Models) do
+                if M.GrabSet[m] then set[m] = true end
+            end
+            return set
+        end
+        function M.GrabBack(shape, set)
+            if not (next(set) and M.GrabCfg[shape]) then return end
+            table.clear(M.GrabBan)
+            local list = {}
+            for _, e in ipairs(M.GrabList(M.GrabCfg[shape]) or {}) do
+                if set[e.M] then list[#list + 1] = e end
+            end
+            if #list > 0 then M.GrabAll(shape, { list = list }) end
+        end
+
         function M.GrabEnd()
             M.GrabMode = false
             if M.GrabSaved then
@@ -67232,7 +67289,11 @@ Feature("Morph Sphere", function(F)
             local want = math.min(have + #list, cap)
             if want <= have then if not opts.quiet then Say("Limite de " .. cap .. " toys atteinte.", "Warning", 4) end return end
             if shape == "Sphere" and not M.GrabSaved then M.GrabSaved = { CountReq = M.CountReq, Toy = M.Toy } end
-            if have == 0 then                                       -- le type le plus nombreux donne la taille de la forme
+            local first = true
+            for _, m in ipairs(M.Models) do
+                if not (M.Parts[m] and M.Parts[m].Rail) then first = false break end
+            end
+            if first then                                           -- le type le plus nombreux donne la taille de la forme
                 local names, best, bn = {}, nil, 0
                 for _, e in ipairs(list) do
                     local n = (names[e.M.Name] or 0) + 1
@@ -67415,10 +67476,10 @@ Feature("Morph Sphere", function(F)
                 if M.On and M.Shape == shape then Reconfigure() end
             end })
 
-        local host = main or block
+        local host = block                                          -- [PATCH morph-source-seule] dans l'onglet « Source »
         local typeDD = host:CreateDropdown({ Name = "Grab Type", Icon = "hand-grab", Multi = false, Search = false, Flag = F .. "grabtype", Default = "None",
             Items = { { Name = "Aura", Icon = "hand-grab" }, { Name = "Click", Icon = "hand-grab" }, { Name = "None", Icon = "hand-grab" } },
-            Tooltip = "Aura = le morph allumé prend tout seul les toys de la source. Click = seulement ceux que tu attrapes puis lâches. None = le morph fait apparaître ses toys (ou bouton « Grab All Toys » dans « Source »). Change-le avant d'allumer le morph.",
+            Tooltip = "Aura = le morph allumé prend tout seul les toys de la source. Click = seulement ceux que tu attrapes puis lâches. None = rien d'automatique (bouton « Grab All Toys » dans « Source »). Change-le avant d'allumer le morph.",
             Callback = function(v) gc.Type = Pick(v) or "None" end })
         host:CreateSlider({ Name = "Aura Radius", Icon = "radius", Min = 0, Max = 31, Default = 31, Step = 1, Suffix = " st", Flag = F .. "auraradius",
             ShowIf = { Item = typeDD, In = { "Aura" } }, Tooltip = "L'aura ne prend que les toys à cette distance du centre du morph (0 = aucun).",
@@ -67591,7 +67652,6 @@ Feature("Morph Sphere", function(F)
             local m = pzMovers[plr]
             if not m then return end
             pzMovers[plr] = nil
-            if M.SPClear then M.SPClear(plr) end   -- [PATCH sphere-pallet] la pallet sous le joueur disparaît avec la capture
             if m.PS ~= nil and m.Hum and m.Hum.Parent then pcall(function() m.Hum.PlatformStand = m.PS end) end   -- [PATCH pz-force]
             if m.Orig then                                                -- [PATCH pz-plank] collisions du joueur remises comme avant
                 for part, o in pairs(m.Orig) do
@@ -67622,7 +67682,7 @@ Feature("Morph Sphere", function(F)
             local root = hrp.AssemblyRootPart or hrp
             if not root.Anchored and root.ReceiveAge == 0 then return true end
             local now = tick()
-            local realPos = (M.PZWant and M.PZWant.Position) or myRoot.Position
+            local realPos = (M.RetakeGhost and center) or (M.PZWant and M.PZWant.Position) or myRoot.Position
             local forceN = math.clamp(math.floor(PZ.OwnForce or 1), 1, 10)   -- [PATCH pz-force]
             local gap = forceN > 1 and 0 or 0.1                               -- [PATCH pz-force] Force > 1 : plus de limite de débit
             if (hrp.Position - realPos).Magnitude < PZ_RANGE then
@@ -67638,7 +67698,7 @@ Feature("Morph Sphere", function(F)
             local pos = center + dir * math.max(rad - 2, 0)
             if (hrp.Position - pos).Magnitude > PZ_RANGE - 1 then pos = hrp.Position - dir * (PZ_RANGE - 1) end
             local scf = CFrame.new(pos)
-            if not M.PZSpoofCF then M.PZWant = myRoot.CFrame end     -- [FIX car-rider-tp] vraie position mémorisée AVANT le spoof
+            if not M.PZSpoofCF and not (_G.INVINCIBLE_Shared.RealPos and _G.INVINCIBLE_Shared.RealPos()) then M.PZWant = myRoot.CFrame end     -- [FIX car-rider-tp] vraie position mémorisée AVANT le spoof
             M.PZSpoofCF, M.PZSpoofT = scf, now                       -- réappliqué à CHAQUE frame (comme Resonance) tant que la propriété manque
             myRoot.CFrame = scf
             if now - (pzGrabT[plr] or 0) > gap then
@@ -67722,94 +67782,8 @@ Feature("Morph Sphere", function(F)
             end
         end
 
-        -- ── [PATCH sphere-pallet] PALLET SOUS LE JOUEUR CAPTURÉ ─────────────────────────────────────────────
-        -- Quand « Player Pallet » est ON et qu'un joueur est capturé (Attract / Rider Drive), une vraie pallet de ton inventaire est spawn et tenue
-        -- SOUS SES PIEDS (dans SON repère : pose fixe relative à la sphère), elle roule avec la boule. Supprimée quand il est relâché / quand tu coupes.
-        local spPal, spBusy, spFail = {}, false, {}
-        M.SPPal = spPal
-        local function SPClear(plr)
-            local r = spPal[plr]
-            spPal[plr] = nil
-            if not r then return end
-            if r.Mover then
-                for _, k in ipairs({ "AP", "AO", "Att" }) do pcall(function() r.Mover[k]:Destroy() end) end
-                r.Mover = nil
-            end
-            DestroyToy(r.Model)
-        end
-        M.SPClear = SPClear
-        function M.SPClearAll() for plr in pairs(spPal) do SPClear(plr) end end
-        local function SPMeasure(model, sound)   -- même logique que les Mini-Voitures : repère « à plat » de la boîte + épaisseur
-            local ok, cf, size = pcall(function() return model:GetBoundingBox() end)
-            if not (ok and typeof(cf) == "CFrame" and typeof(size) == "Vector3") then return CFrame.identity, 1 end
-            local off = sound.CFrame:ToObjectSpace(cf)
-            if off.Position.Magnitude >= 10 then return CFrame.identity, 1 end
-            local a = { size.X, size.Y, size.Z }
-            local thin = 2
-            if a[1] < a[thin] then thin = 1 end
-            if a[3] < a[thin] then thin = 3 end
-            local sorted = { a[1], a[2], a[3] }
-            table.sort(sorted)
-            local tilt, th = CFrame.identity, size.Y
-            if sorted[1] < sorted[2] * 0.6 then
-                if thin == 1 then tilt, th = CFrame.Angles(0, 0, math.pi / 2), size.X
-                elseif thin == 3 then tilt, th = CFrame.Angles(-math.pi / 2, 0, 0), size.Z end
-            end
-            return tilt * off:Inverse(), math.max(th, 0.2)
-        end
-        function M.SPUpdate(plr, hrp, hum, wantCF)   -- wantCF = pose monde du HRP du joueur capturé (sphère * place relative)
-            local r = spPal[plr]
-            if r == nil then
-                if spBusy or tick() - (spFail[plr] or 0) < 3 then return end
-                spBusy = true
-                spPal[plr] = false   -- spawn en cours
-                task.spawn(_CL("Morph Sphere@@[spawn] player pallet", function()
-                    local toy = SpawnToy("PalletLightBrown")
-                    if toy and spPal[plr] == false and alive() and M.SP_On then
-                        local sound = toy:WaitForChild("SoundPart", 0.3) or toy.PrimaryPart or toy:FindFirstChildWhichIsA("BasePart", true)
-                        if sound then
-                            pcall(BreakHoldable, toy)
-                            TakeOwnership(sound, 0.65)
-                            local inv, th = SPMeasure(toy, sound)
-                            spPal[plr] = { Model = toy, Root = sound, Inv = inv, Th = th, Fresh = true, OwnT = 0 }
-                        else
-                            DestroyToy(toy)
-                            spPal[plr] = nil
-                        end
-                    else
-                        if toy then DestroyToy(toy) end
-                        if spPal[plr] == false then spPal[plr] = nil end
-                        spFail[plr] = tick()
-                    end
-                    spBusy = false
-                end))
-                return
-            end
-            if not r then return end
-            if not (r.Model.Parent and r.Root.Parent) then SPClear(plr) spFail[plr] = tick() return end
-            local feet = (hum and hum.HipHeight or 2) + hrp.Size.Y * 0.5          -- du centre du HRP aux pieds
-            local boxCF = wantCF * CFrame.new(0, -(feet + r.Th * 0.5 + 0.05 - (M.SP_Off or 0)), 0)
-            local tcf = boxCF * r.Inv
-            local part = r.Root
-            if IsPartOwner(part) then
-                local m = r.Mover
-                if not (m and m.AP and m.AP.Parent == part and m.AO and m.AO.Parent == part) then m = MakeMover(r, part) end
-                if r.Fresh or (part.Position - tcf.Position).Magnitude > 8 then
-                    r.Fresh = false
-                    part.CFrame = tcf
-                    part.AssemblyLinearVelocity, part.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
-                end
-                m.AP.Position = tcf.Position
-                m.AO.CFrame = tcf
-            elseif tick() - r.OwnT > 1 / 30 then
-                r.OwnT = tick()
-                GrabPart(part)
-            end
-        end
-
         -- [PATCH sphere-noclip] NOCLIP À CHAQUE PAS DE PHYSIQUE (Stepped, avant la simulation). Avant, les collisions n'étaient coupées qu'en Heartbeat (APRÈS la physique)
         -- et le client du joueur les remettait entre deux : le joueur capturé (Rider Drive compris) cognait la coque de la sphère et le sol, et partait n'importe comment.
-        -- Même chose pour la pallet « Player Pallet » : elle ne collisionne plus avec la coque (elle est juste tenue sous ses pieds).
         _TrackConn(RunService.Stepped:Connect(_CB("Morph Sphere@@[Stepped] pz noclip", function()
             for plr, m in pairs(pzMovers) do
                 local ch = plr.Character
@@ -67818,16 +67792,6 @@ Feature("Morph Sphere", function(F)
                         if d:IsA("BasePart") and (d.CanCollide or d.CanTouch) then
                             if not m.Orig[d] then m.Orig[d] = { d.CanCollide, d.CanTouch } end
                             d.CanCollide, d.CanTouch = false, false
-                        end
-                    end
-                end
-            end
-            for _, r in pairs(spPal) do
-                if r and r.Model and r.Model.Parent then
-                    for _, d in ipairs(r.Model:GetDescendants()) do
-                        if d:IsA("BasePart") then
-                            if d.CanCollide then d.CanCollide = false end
-                            if d.CanTouch then d.CanTouch = false end
                         end
                     end
                 end
@@ -68020,7 +67984,7 @@ Feature("Morph Sphere", function(F)
             dir = dir.Magnitude > 0.01 and dir.Unit or Vector3.new(1, 0, 0)
             local pos = hrp.Position - dir * (PZ_RANGE - 1)
             local scf = CFrame.new(pos)
-            if not M.PZSpoofCF then M.PZWant = myRoot.CFrame end              -- [FIX car-rider-tp] vraie position mémorisée AVANT le spoof (selon l'ordre Heartbeat, Update ne la rafraîchissait pas -> retour à une vieille position = TP en boucle)
+            if not M.PZSpoofCF and not (_G.INVINCIBLE_Shared.RealPos and _G.INVINCIBLE_Shared.RealPos()) then M.PZWant = myRoot.CFrame end              -- [FIX car-rider-tp] vraie position mémorisée AVANT le spoof (selon l'ordre Heartbeat, Update ne la rafraîchissait pas -> retour à une vieille position = TP en boucle)
             M.PZSpoofCF, M.PZSpoofT = scf, now
             myRoot.CFrame = scf
             if now - (caGrabT[plr] or 0) > gap then
@@ -68380,9 +68344,9 @@ Feature("Morph Sphere", function(F)
                             rel = CFrame.new(relp) * ccf:ToObjectSpace(hrp.CFrame).Rotation
                         end
                         local pos = PZ.PosMode
-                        if pos == "Above" or pos == "Center" or M.SP_On then
+                        if pos == "Above" or pos == "Center" then
                             -- [PATCH sphere-rider-stay] « Above » : le joueur reste AU-DESSUS de la sphère (ne tourne / ne roule pas avec) à « Above Height » du sommet.
-                            -- « Center » / Player Pallet ON : au centre (comportement [PATCH sphere-center]). Yaw = celui de la capture.
+                            -- « Center » : au centre (comportement [PATCH sphere-center]). Yaw = celui de la capture.
                             local yaw = m0 and m0.Yaw
                             if not yaw then local _, yy = hrp.CFrame:ToEulerAnglesYXZ() yaw = yy end
                             local base
@@ -68396,14 +68360,12 @@ Feature("Morph Sphere", function(F)
                             if isRider and not m0 then pcall(function() hrp.CFrame = tcf end) end   -- Rider : placé tout de suite
                             PZMakeOrUpdateMover(plr, hrp, tcf, PZ.AttSpeed + coreSpeed, nil, char2)
                             if pzMovers[plr] then pzMovers[plr].Yaw = yaw end
-                            if M.SP_On then M.SPUpdate(plr, hrp, hum, tcf) elseif M.SPClear then M.SPClear(plr) end
                         else
                             -- [PATCH pz-plank] place FIXE sur la coque, relative à la sphère : le joueur tourne et roule avec elle comme une planche
                             local tcf = core.CFrame * rel
                             if isRider and not m0 then pcall(function() hrp.CFrame = tcf end) end
                             PZMakeOrUpdateMover(plr, hrp, tcf, PZ.AttSpeed + coreSpeed, rel, char2)
                             if pzMovers[plr] and not pzMovers[plr].Rel then pzMovers[plr].Rel = rel end
-                            if M.SPClear then M.SPClear(plr) end
                         end
                     else
                         PZClearMover(plr)
@@ -68433,22 +68395,22 @@ Feature("Morph Sphere", function(F)
             end
         end
 
-        -- [PATCH pz-spoof] avant l'affichage : ton perso revient à sa vraie place (le serveur a déjà reçu la position « triche » à la fin du Heartbeat)
-        _TrackConn(RunService.RenderStepped:Connect(_CL("Morph Sphere/PZ@@[RenderStepped] restore", function()
-            if M.PZSpoofCF then
-                M.PZSpoofCF = nil
-                local _, r = Char()
-                if r and M.PZWant and M.On then r.CFrame = M.PZWant end
-            end
-        end)))
-        -- [PATCH spoof-everywhere] aussi AVANT la physique (Stepped) : si aucune image n'est rendue (fenêtre en arrière-plan, lag), la physique ne part plus de la fausse place
-        _TrackConn(RunService.Stepped:Connect(_CL("Morph Sphere/PZ@@[Stepped] restore", function()
-            if M.PZSpoofCF then
-                M.PZSpoofCF = nil
-                local _, r = Char()
-                if r and M.PZWant and M.On then r.CFrame = M.PZWant end
-            end
-        end)))
+        -- [PATCH morph-tp-invisible] ton perso revient à sa vraie place AVANT la caméra et les contrôles (avant : RenderStepped, trop tard -> TP visible)
+        function M.PZRestore()
+            if not M.PZSpoofCF then return end
+            M.PZSpoofCF = nil
+            local _, r = Char()
+            if r and M.PZWant then r.CFrame = M.PZWant end
+        end
+        local function restoreIfOn()
+            if M.On then M.PZRestore() else M.PZSpoofCF = nil end
+        end
+        -- priorité First + 1 : juste après la position « triche » partagée, avant Input (100) et Camera (200)
+        pcall(function() RunService:UnbindFromRenderStep("INV_MorphPZ") end)
+        RunService:BindToRenderStep("INV_MorphPZ", Enum.RenderPriority.First.Value + 1,
+            _CL("Morph Sphere/PZ@@[Render] restore", restoreIfOn))
+        -- aussi AVANT la physique : si aucune image n'est rendue (fenêtre en arrière-plan, lag)
+        _TrackConn(RunService.Stepped:Connect(_CL("Morph Sphere/PZ@@[Stepped] restore", restoreIfOn)))
 
         -- Démarre / arrête la boucle selon M.On
         local wasOn = false
@@ -68519,29 +68481,12 @@ Feature("Morph Sphere", function(F)
             Callback = function(v) PZ.Radius = tonumber(v) or 20 end,
         })
 
-        -- [PATCH sphere-pallet] pallet sous le joueur capturé
-        PZBlk:CreateToggle({ ShowIf = zoneOrRider,
-            Name = "Player Pallet", Icon = "users", Default = false,
-            Flag = "morph.pz_pallet",
-            Tooltip = "ON : chaque joueur capturé par la zone (Attract, ou Rider Drive) est posé AU CENTRE de la sphère, debout (il ne tourne pas avec la boule), sur une vraie pallet de ton inventaire sous ses pieds ; la sphère roule autour de lui. Supprimée dès qu'il est relâché ou quand tu coupes. Une pallet est spawn à la fois (cooldown du jeu). OFF : il est collé à la coque comme avant.",
-            Callback = function(on)
-                M.SP_On = on and true or false
-                if not M.SP_On and M.SPClearAll then M.SPClearAll() end
-            end,
-        })
         PZBlk:CreateSlider({ ShowIf = zoneOrRider,
             Name = "Inside Height", Icon = "move-vertical", Min = -10, Max = 10, Default = 0, Step = 0.25, Rounding = 2, Suffix = " studs",
             Flag = "morph.pz_inside_y",
-            Tooltip = "Hauteur du joueur dans la sphère par rapport au centre (0 = pile au centre ; négatif = plus bas, vers le sol de la boule). Avec Player Pallet.",
+            Tooltip = "Hauteur du joueur dans la sphère par rapport au centre (0 = pile au centre ; négatif = plus bas, vers le sol de la boule). Avec la position « Center ».",
             Callback = function(v) M.SP_Y = tonumber(v) or 0 end,
         })
-        PZBlk:CreateSlider({ ShowIf = "morph.pz_pallet",
-            Name = "Pallet Offset", Icon = "move", Min = -5, Max = 5, Default = 0, Step = 0.25, Rounding = 2, Suffix = " studs",
-            Flag = "morph.pz_pallet_off",
-            Tooltip = "Hauteur de la pallet par rapport à ses pieds : 0 = le dessus de la pallet touche ses pieds ; positif = plus haut (elle remonte vers lui), négatif = plus bas.",
-            Callback = function(v) M.SP_Off = tonumber(v) or 0 end,
-        })
-
         -- [PATCH sphere-rider-stay] ── Rider Drive / position / liste ──────────
         PZBlk:CreateToggle({ ShowIf = { { Flag = "morph.sphere_rider" }, { Flag = "morph.pz_mode", NotEquals = "Off" } },
             Name = "Stay On Sphere", Icon = "circle-dot", Default = false,
@@ -68780,8 +68725,10 @@ Feature("Morph Sphere", function(F)
             Callback = function()
                 if not carOn() then Say("Active d'abord Car Morph.", "Warning", 2) return end
                 M.Gen += 1
+                local prev = M.GrabKeep()
                 ClearToys()
                 SpawnMissing()
+                M.GrabBack("Car", prev)
             end })
 
         -- [PATCH morph-range] « Style de conduite » : règle tout seul la physique (avant : 14 curseurs). « Normale » = les anciennes valeurs par défaut.
@@ -69501,8 +69448,10 @@ Feature("Morph Sphere", function(F)
             Callback = function()
                 if not snakeOn() then Say("Active d'abord Serpent Morph.", "Warning", 2) return end
                 M.Gen += 1
+                local prev = M.GrabKeep()
                 ClearToys()
                 SpawnMissing()
+                M.GrabBack("Snake", prev)
             end })
 
         pcall(function() SF["Settings"]:CreateLabel({ Text = "Ondulation", Icon = "spline" }) end)
@@ -69675,18 +69624,15 @@ Feature("Morph Sphere", function(F)
                         local model, part = picked, nil
                         if picked and M.HeadSkip ~= picked then part = partOf(picked) end
                         if not part then
-                            local cfg = M.GrabCfg.Snake or { Source = "Plot", PlotRange = 2000 }
-                            local list = M.GrabList(cfg)
-                            if list and #list > 0 then
-                                local e = list[math.random(#list)]
-                                model, part = e.M, e.P
-                                if cfg.Source ~= "Inventory" then M.PlotNoclip() end
-                            end
+                            local m = M.Models[#M.Models]                -- [PATCH morph-source-seule] dernier toy du corps
+                            local rec = m and M.Parts[m]
+                            if rec and rec.Root and rec.Root.Parent then model, part = m, rec.Root end
                         end
                         local spawned, saved, home = false, {}, nil
                         if part then
                             M.SnakeHeadClaim = model                         -- réservé tout de suite (le convoi ne le prend pas)
                             local body = M.Parts[model]
+                            local oldHome = body and body.Home
                             if body then                                     -- il était dans le corps : il passe en tête
                                 saved = M.GrabSet[model] or {}
                                 spawned = M.GrabSet[model] == nil
@@ -69705,32 +69651,21 @@ Feature("Morph Sphere", function(F)
                                 if line then line:FireServer(part) end
                                 gp:Destroy()
                             end
-                            home = part.CFrame
+                            home = oldHome or part.CFrame
                             if not SilentOwn(part, 0.8) then
                                 M.SnakeHeadClaim = nil
+                                if body then M.GrabRestore(saved) end
                                 if model == picked then
-                                    M.HeadSkip = picked
-                                    Say("Impossible de prendre la tête choisie (tenue par quelqu'un ?) : tête au hasard.", "Warning", 4)
+                                    M.HeadFails = (M.HeadFails or 0) + 1
+                                    if M.HeadFails >= 3 then
+                                        M.HeadSkip = picked
+                                        Say("Impossible de prendre la tête choisie (tenue par quelqu'un ?) : tête au hasard.", "Warning", 4)
+                                    end
                                 end
                                 return
                             end
                         else
-                            local names = {}
-                            for _, n in ipairs(HEADS) do if n ~= M.Toy then names[#names + 1] = n end end
-                            local name = names[math.random(#names)]
-                            model = nil
-                            local t0 = os.clock()
-                            while not model and live() and os.clock() - t0 < 6 do     -- le spawn du corps occupe parfois la place
-                                model = SpawnToy(name)
-                                if not model then task.wait(0.15) end
-                            end
-                            if not model then M.HeadSlow = true return end
-                            M.SnakeHeadClaim = model
-                            part = model:WaitForChild("SoundPart", 0.5) or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
-                            if not part then DestroyToy(model) M.SnakeHeadClaim = nil return end
-                            pcall(BreakHoldable, model)
-                            TakeOwnership(part, 0.5)
-                            spawned, home = true, part.CFrame
+                            return                                       -- pas encore de toy : nouvel essai dans 2 s
                         end
                         if not live() then
                             if spawned then DestroyToy(model) else M.GrabRestore(saved) end
@@ -69825,6 +69760,10 @@ Feature("Morph Sphere", function(F)
             local sh = shared()
             local names = sh.ServerEmotes and sh.ServerEmotes.Order
             local _, me = Char()
+            if M.PassOn and not o.Told and sh.PassOk and not sh.PassOk(o.Plr) then     -- [PATCH snake-emotes-accord]
+                o.Told = true
+                Say(o.Plr.DisplayName .. " doit écrire « pose ok » dans le chat pour le ragdoll et les emotes.", "Warning", 6)
+            end
             if not (M.PassOn and M.OnSnake() and names and #names > 0 and me and sh.PassPose and sh.PassOk(o.Plr)) then return M.PassEmoteStop(o) end
             local my = (sh.RealPos and sh.RealPos()) or me.Position
             local limit = (M.SnakeAmp or 0) > 0 and 25 or 31
@@ -70090,7 +70029,7 @@ Feature("Morph Sphere", function(F)
                 if M.PickConn then M.PickConn:Disconnect() M.PickConn = nil end
             end
             local function setHead(model)
-                M.HeadPick, M.HeadSkip = model, nil
+                M.HeadPick, M.HeadSkip, M.HeadFails = model, nil, 0
                 if M.HeadMark then M.HeadMark:Destroy() M.HeadMark = nil end
                 if model then
                     local hl = Instance.new("Highlight")
@@ -70103,36 +70042,88 @@ Feature("Morph Sphere", function(F)
                 if M.SnakeHeadRec and M.SnakeHeadRec.Model ~= model then headRelease() end
                 M.HeadNext = 0
             end
+            -- [PATCH snake-pick] le jeu « consomme » le clic sur un toy : on ne l'ignore plus
+            local function toyOf(inst)
+                local m = inst and inst:FindFirstAncestorOfClass("Model")
+                while m and m ~= Workspace do
+                    if game:GetService("Players"):GetPlayerFromCharacter(m) then return nil end
+                    if m:FindFirstChild("SoundPart") or m:FindFirstChild("HoldPart") then return m end
+                    m = m:FindFirstAncestorOfClass("Model")
+                end
+                return nil
+            end
             local function toyAt(screen, isTouch)
                 local cam = Workspace.CurrentCamera
                 if not cam then return nil end
                 local ray = isTouch and cam:ScreenPointToRay(screen.X, screen.Y) or cam:ViewportPointToRay(screen.X, screen.Y)
                 local rp = RaycastParams.new()
                 rp.FilterType = Enum.RaycastFilterType.Exclude
-                rp.FilterDescendantsInstances = { LP.Character, M.Core }
-                local hit = Workspace:Raycast(ray.Origin, ray.Direction * 500, rp)
-                local m = hit and hit.Instance:FindFirstAncestorOfClass("Model")
-                while m and m ~= Workspace do
-                    if m:FindFirstChildOfClass("Humanoid") then return nil end
-                    if m:FindFirstChild("SoundPart") or m:FindFirstChild("HoldPart") then return m end
-                    m = m:FindFirstAncestorOfClass("Model")
+                local ex, found, dist = { LP.Character, M.Core }, nil, math.huge
+                for _ = 1, 15 do                                   -- traverse les zones invisibles
+                    rp.FilterDescendantsInstances = ex
+                    local hit = Workspace:Raycast(ray.Origin, ray.Direction * 500, rp)
+                    if not hit then break end
+                    local m = toyOf(hit.Instance)
+                    if m then found, dist = m, hit.Distance break end
+                    if hit.Instance:IsA("Terrain") or (hit.Instance.Transparency < 0.9 and hit.Instance.CanCollide) then break end
+                    ex[#ex + 1] = hit.Instance
                 end
-                return nil
+                local best = 45                                    -- toys du corps (invisibles au rayon) : le plus près du curseur
+                for _, bm in ipairs(M.Models) do
+                    local part = partOf(bm)
+                    if part then
+                        local p, on
+                        if isTouch then p, on = cam:WorldToScreenPoint(part.Position) else p, on = cam:WorldToViewportPoint(part.Position) end
+                        local d = Vector2.new(p.X - screen.X, p.Y - screen.Y).Magnitude
+                        if on and d < best and p.Z <= dist + 6 then best, found = d, bm end
+                    end
+                end
+                return found
+            end
+            local function overGui(pos, isTouch)                   -- clic sur un bouton / le menu : pas un choix
+                local inset = isTouch and Vector2.zero or game:GetService("GuiService"):GetGuiInset()
+                for _, cont in ipairs({ LP:FindFirstChildOfClass("PlayerGui"), game:GetService("CoreGui") }) do
+                    local ok, list = pcall(function() return cont:GetGuiObjectsAtPosition(pos.X - inset.X, pos.Y - inset.Y) end)
+                    for _, o in ipairs(ok and list or {}) do
+                        if o:IsA("GuiButton") or o:IsA("TextBox") or o.BackgroundTransparency < 0.5 then return true end
+                    end
+                end
+                return false
+            end
+            local function choose(m)
+                pickStop()
+                setHead(m)
+                Say("Tête choisie : " .. m.Name, "Success", 3)
             end
             local function pickStart()
                 pickStop()
                 M.PickingHead = true
+                M.PickGen = (M.PickGen or 0) + 1
+                local gen = M.PickGen
                 Say("Clique sur le toy qui sera la tête (clic droit = annuler).", "Info", 5)
                 M.PickConn = _TrackConn(UIS.InputBegan:Connect(function(input, processed)
                     if input.UserInputType == Enum.UserInputType.MouseButton2 then pickStop() return end
                     local touch = input.UserInputType == Enum.UserInputType.Touch
-                    if processed or not (touch or input.UserInputType == Enum.UserInputType.MouseButton1) then return end
-                    local m = toyAt(touch and input.Position or UIS:GetMouseLocation(), touch)
-                    if not m then Say("Ce n'est pas un toy : clique sur un toy.", "Warning", 2) return end
-                    pickStop()
-                    setHead(m)
-                    Say("Tête choisie : " .. m.Name, "Success", 3)
+                    if not (touch or input.UserInputType == Enum.UserInputType.MouseButton1) then return end
+                    local pos = touch and input.Position or UIS:GetMouseLocation()
+                    if processed and overGui(pos, touch) then return end
+                    local m = toyAt(pos, touch)
+                    if m then choose(m) else Say("Aucun toy sous le curseur : vise le toy.", "Warning", 2) end
                 end))
+                task.spawn(function()                              -- 2e méthode : le toy que le jeu te fait saisir
+                    local old = Workspace:FindFirstChild("GrabParts")
+                    while M.PickingHead and gen == M.PickGen do
+                        local gp = Workspace:FindFirstChild("GrabParts")
+                        if gp ~= old then
+                            local g = gp and gp:FindFirstChild("GrabPart")
+                            local w = g and g:FindFirstChild("WeldConstraint")
+                            local m = w and w.Part1 and toyOf(w.Part1)
+                            if m then choose(m) return end
+                            if not gp then old = nil end
+                        end
+                        task.wait()
+                    end
+                end)
             end
 
             -- ───── interface ─────
@@ -70234,6 +70225,7 @@ Feature("Morph Sphere", function(F)
         M.StopModeCfg.Spider = "Destroy"
         local UP = Vector3.new(0, 1, 0)
         local ray = RaycastParams.new()
+        ray.RespectCanCollide = true                               -- [PATCH araignee-pieds] pas de pied posé sur une zone invisible
         ray.FilterType = Enum.RaycastFilterType.Exclude
         ray.RespectCanCollide = true
 
@@ -70256,7 +70248,9 @@ Feature("Morph Sphere", function(F)
             legs -= legs % 2
             local parts = math.clamp(math.floor(M.SpiderParts or 3), 2, 3)
             local k = math.clamp(math.floor(M.SpiderSegToys or 1), 1, 3)
+            if M.GrabMode then cap = math.min(cap, math.max(M.CountReq, 8)) end   -- [PATCH araignee-pieds] toys réellement disponibles
             while k > 1 and legs * parts * k > cap do k -= 1 end   -- limite de toys : les pattes passent en premier
+            if legs * parts * k > cap then parts = 2 end           -- pattes à 2 segments plutôt que des pattes sans bout
             while legs > 4 and legs * parts * k > cap do legs -= 2 end
             local legToys = math.min(legs * parts * k, cap)
             local hooks = (M.SpiderHooks and cap - legToys >= 2) and 2 or 0
@@ -70305,9 +70299,92 @@ Feature("Morph Sphere", function(F)
             return hip, foot, side, group, row, pairsN
         end
 
+        -- [PATCH araignee-rebord] cherche le DESSUS du mur qu'elle grimpe : N = normale du mur, P = point sur sa face, Y = hauteur du rebord
+        function M.SpiderFindLedge(cpos, R0, wallN, far, params)
+            local up = Vector3.new(0, 1, 0)
+            local n = Vector3.new(wallN.X, 0, wallN.Z)
+            if n.Magnitude < 0.5 then return nil end
+            n = n.Unit
+            local base = Workspace:Raycast(cpos, -n * (R0 + 3), params)
+            if not base then return nil end
+            local roof = Workspace:Raycast(cpos, up * far, params)
+            if roof then far = roof.Distance - 0.3 end
+            local step, last, h = math.max(far / 12, 0.4), 0, 0
+            while h < far do
+                h = math.min(h + step, far)
+                if not Workspace:Raycast(cpos + up * h, -n * (base.Distance + 0.8), params) then
+                    local top = Workspace:Raycast(cpos + up * h - n * (base.Distance + 0.2), -up * (h - last + 1), params)
+                    if top and top.Normal.Y > 0.7 then return { N = n, P = base.Position, Y = top.Position.Y } end
+                    return nil
+                end
+                last = h
+            end
+            return nil
+        end
+
+        -- en montant : tout le corps commence à pencher vers le dessus AVANT d'arriver au rebord
+        function M.SpiderApproach(cpos, R0, wallN, wdir, sp, now)
+            local G = M.SpiderGeo
+            if not G or math.abs(wallN.Y) > 0.6 or wdir.Y < 0.3 then return end
+            local far = R0 + G.Reach + 3
+            local L = M.SpiderFindLedge(cpos, R0, wallN, far, M.SpiderParams)
+            if not L then return end
+            M.SpiderLedge = L
+            local close = math.clamp(1 - (L.Y - cpos.Y) / far, 0, 1)
+            M.SpiderUp = L.N:Lerp(Vector3.new(0, 1, 0), close * 0.5).Unit
+            if L.Y - cpos.Y <= R0 * 0.25 then M.SpiderMount = { L = L, T0 = now, Sp = math.max(sp, R0 * 1.2) } end
+        end
+
+        -- passage du rebord : le centre tourne en arc de cercle autour de l'arête (plus de petit saut)
+        function M.SpiderMountStep(core, cpos, R0, dir, dt, now)
+            local m = M.SpiderMount
+            local L, up = m.L, Vector3.new(0, 1, 0)
+            local n = L.N
+            local d, h = (cpos - L.P):Dot(n), cpos.Y - L.Y           -- d > 0 : devant la face du mur · h > 0 : au-dessus du rebord
+            local jump = UIS:IsKeyDown(Enum.KeyCode.Space) and UIS:GetFocusedTextBox() == nil
+            if jump or M.Fly or not M.SpiderWall or now < (M.WallOffT or 0) or now - m.T0 > 10 or math.abs(d) > R0 * 3 + 4 then
+                M.SpiderMount = nil
+                return
+            end
+            local into = dir.Magnitude > 0.05 and dir.Unit:Dot(-n) or 0
+            local s = (into > 0.25 and 1) or (into < -0.25 and -1) or 0
+            local ang, radial, tangent, err
+            if d <= 0 then
+                ang, radial, tangent, err = math.pi / 2, up, -n, R0 + 0.1 - h
+            elseif h <= 0 then
+                ang, radial, tangent, err = 0, n, up, R0 - 0.15 - d
+            else
+                ang = math.atan2(h, d)
+                radial = (n * d + up * h).Unit
+                tangent = up * math.cos(ang) - n * math.sin(ang)
+                err = R0 + 0.1 - math.sqrt(d * d + h * h)
+            end
+            if d < -R0 * 0.4 and h > R0 * 0.7 then                   -- arrivée sur le dessus
+                M.SpiderMount, M.WallT = nil, 0
+                return
+            end
+            if s < 0 and h < -0.2 then                               -- tu recules : elle redescend sur le mur
+                M.SpiderMount, M.WallT = nil, now
+                return
+            end
+            core.AssemblyLinearVelocity = tangent * (m.Sp * s) + radial * math.clamp(err * 10, -20, 20) + up * (Workspace.Gravity * dt)
+            core.AssemblyAngularVelocity = radial:Cross(tangent) * (m.Sp * s / R0)
+            M.SpiderLedge = L
+            M.SpiderUp = n:Lerp(up, 0.5 + 0.5 * ang / (math.pi / 2)).Unit
+            M.WallT, M.SpiderMountT = now, now + 0.3
+        end
+
         -- [PATCH araignee-murs] point d'appui : d'abord ce qui est ENTRE le corps et le pied (mur), sinon dessous, sinon le flanc d'un rebord
         local function ground(pos, up, G, from)
             local H, pad = G.H, G.Pad
+            local L = M.SpiderLedge                                -- [PATCH araignee-rebord]
+            if L and pos.Y - L.Y > -pad then
+                local d = (pos - L.P):Dot(L.N)
+                local shift = d > 0 and (d + math.max(pos.Y - L.Y, 0) + 0.4) or math.max(d + 0.4, 0)
+                local q = pos - L.N * shift
+                local top = Workspace:Raycast(Vector3.new(q.X, L.Y + H, q.Z), Vector3.new(0, -(H + 2), 0), ray)
+                if top and top.Normal.Y > 0.5 then return top.Position + top.Normal * pad, top.Normal end
+            end
             local v = pos + up * (H * 0.2) - from
             local hit = v.Magnitude > 0.05 and Workspace:Raycast(from, v, ray)
             if hit then                                            -- la patte monte sur la surface au lieu d'entrer dedans
@@ -70321,6 +70398,10 @@ Feature("Morph Sphere", function(F)
             end
             hit = Workspace:Raycast(pos + up * (H * 0.8), -up * (H * 2.6 + 2), ray)
             if hit then return hit.Position + hit.Normal * pad, hit.Normal end
+            if up.Y < 0.95 then                                    -- [PATCH araignee-pieds] corps penché : on cherche aussi le sol à la verticale
+                hit = Workspace:Raycast(pos + Vector3.new(0, H * 0.8, 0), Vector3.new(0, -(H * 2.6 + 2), 0), ray)
+                if hit and hit.Normal.Y > 0.5 then return hit.Position + hit.Normal * pad, hit.Normal end
+            end
             local back = from - pos
             back -= up * back:Dot(up)
             if back.Magnitude > 0.05 then
@@ -70342,6 +70423,23 @@ Feature("Morph Sphere", function(F)
 
         local function startStep(f, dur)
             f.From, f.T, f.Dur = f.P, 0, math.max(dur, 0.07)
+        end
+
+        -- [PATCH araignee-pieds] sens et longueur réels d'un toy : son plus grand côté suit la patte
+        function M.SpiderToyFit(model, rec, G)
+            if rec.FitRot then return rec.FitRot, rec.FitLen end
+            local ok, _, size = pcall(function() return model:GetBoundingBox() end)
+            if not (ok and typeof(size) == "Vector3") then return G.Yaw, G.Len end
+            local x, y, z = size.X, size.Y, size.Z
+            local low, high = math.min(x, y, z), math.max(x, y, z)
+            if low < (x + y + z - low - high) * 0.6 then           -- toy plat : même bascule que RegisterToy
+                if x == low then x, y = y, x elseif z == low then y, z = z, y end
+            end
+            local rot, len = CFrame.identity, z
+            if x > len * 1.1 and x >= y then rot, len = CFrame.Angles(0, math.pi / 2, 0), x
+            elseif y > len * 1.1 then rot, len = CFrame.Angles(math.pi / 2, 0, 0), y end
+            rec.FitRot, rec.FitLen = rot, math.max(len, 0.5)
+            return rec.FitRot, rec.FitLen
         end
 
         function M.SpiderStep(core, cf, lv, dt, now)
@@ -70367,7 +70465,7 @@ Feature("Morph Sphere", function(F)
             end
 
             local near = M.SpiderNear
-            local wantUp = M.SpiderUp or (near and UP:Lerp(near.N, near.T * 0.4).Unit) or UP
+            local wantUp = M.SpiderUp or (near and UP:Lerp(near.N, near.T * 0.5).Unit) or UP
             local U = st.Up:Lerp(wantUp, 1 - math.exp(-5 * dt))
             U = U.Magnitude > 0.05 and U.Unit or wantUp
             st.Up = U
@@ -70512,7 +70610,11 @@ Feature("Morph Sphere", function(F)
             local sway = math.sin(beat) * G.H * 0.04 * st.Amp
             local body = CFrame.fromMatrix(pos + TU * bob + TR * sway, TR, TU, -TF)
 
-            local slot = 0
+            local slot, bySlot = 0, {}
+            for _, m in ipairs(M.Models) do
+                local r = M.Parts[m]
+                if r then bySlot[r.Slot] = m end
+            end
             local function put(world)
                 slot += 1
                 if slot <= M.Count then M.Offsets[slot] = cf:ToObjectSpace(world) end
@@ -70523,9 +70625,12 @@ Feature("Morph Sphere", function(F)
                 local z = -dir
                 local n = flatten(bend, z, U)
                 if M.SpiderEdge then n = z:Cross(n) end            -- planches sur la tranche : pattes fines
-                local shift = dir * ((math.min(G.Seg, v.Magnitude) / G.K - G.Len) / 2)    -- [PATCH araignee-ecart-pattes] même écart partout, et le dernier toy touche le sol
                 for j = 1, count do
-                    put(CFrame.fromMatrix(a:Lerp(b, (j - 0.5) / count) + shift, n:Cross(z), n, z) * G.Yaw)
+                    local m = bySlot[slot + 1]
+                    local rot, len = G.Yaw, G.Len
+                    if m then rot, len = M.SpiderToyFit(m, M.Parts[m], G) end
+                    local shift = dir * ((math.min(G.Seg, v.Magnitude) / G.K - len) / 2)   -- [PATCH araignee-ecart-pattes] le bout du toy touche le bout du segment
+                    put(CFrame.fromMatrix(a:Lerp(b, (j - 0.5) / count) + shift, n:Cross(z), n, z) * rot)
                 end
             end
             local function twoBones(a, foot, L, bend)              -- cinématique inverse : genou, puis bout de patte
@@ -70686,8 +70791,10 @@ Feature("Morph Sphere", function(F)
             Callback = function()
                 if not on() then Say("Active d'abord Spider Morph.", "Warning", 2) return end
                 M.Gen += 1
+                local prev = M.GrabKeep()
                 ClearToys()
                 SpawnMissing()
+                M.GrabBack("Spider", prev)
             end })
 
         local W, V = SK["Marcher"], SK["Voler"]
@@ -116931,7 +117038,7 @@ Feature("Auto Clicker", function(F)
             Tooltip = "Applique la pose réglée à droite aux cibles choisies dans « Cibles » (joueurs + PNJ + éventuellement toi-même).",
             Callback = function(v) AC.On = v and true or false end })
         Run:CreateToggle({ Name = "Ragdoll Targets", Icon = "person-standing", Default = true, Flag = "ac.ragdoll_targets",
-            Tooltip = "Comme Resonance (Ragdoll In AC) : met la cible (joueur choisi, PNJ, Party) en ragdoll après la prise du torse, SEULEMENT quand elle n'est pas déjà en ragdoll ; le pallet est retiré juste après. Sans ragdoll, la pose des membres ne s'applique pas. Pour TOI : « Include Me ».",
+            Tooltip = "Comme Resonance (Ragdoll In AC) : met la cible (joueur choisi, PNJ, Party) en ragdoll après la prise du torse, SEULEMENT quand elle n'est pas déjà en ragdoll ; le pallet est retiré juste après. Un joueur doit avoir écrit « pose ok » dans le chat. Sans ragdoll, la pose des membres ne s'applique pas. Pour TOI : « Include Me ».",
             Callback = function(v) AC.RagdollTargets = v and true or false end })
         Run:CreateToggle({ Name = "Include Me (poser mon perso)", Icon = "user-check", Default = false, Flag = "ac.include_me",
             Tooltip = "Applique aussi la pose à TON personnage (en plus des cibles choisies dans « Cibles »).",
@@ -117083,15 +117190,26 @@ Feature("Auto Clicker", function(F)
         for _, c in ipairs(f:GetChildren()) do before[c] = true end
         local ro = workspace:FindFirstChild("RotateOrientPart")
         local found
-        local conn = f.ChildAdded:Connect(_CB("Auto Clicker@@ac [event] ragdoll toy", function(c)
-            if not found and not before[c] and c.Name == "PalletLightBrown" then found = c end
-        end))
+        local pf                                        -- [PATCH pose-pallet] dans TON plot le toy arrive dans PlotItems
+        local plots, items = workspace:FindFirstChild("Plots"), workspace:FindFirstChild("PlotItems")
+        for _, pl in ipairs((plots and items) and plots:GetChildren() or {}) do
+            local sign = pl:FindFirstChild("PlotSign")
+            local owners = sign and sign:FindFirstChild("ThisPlotsOwners")
+            for _, o in ipairs(owners and owners:GetChildren() or {}) do
+                if o:IsA("StringValue") and o.Value == LP.Name then pf = items:FindFirstChild(pl.Name) end
+            end
+        end
+        for _, c in ipairs(pf and pf:GetChildren() or {}) do before[c] = true end
+        local function added(c) if not found and not before[c] and c.Name == "PalletLightBrown" then found = c end end
+        local conn = f.ChildAdded:Connect(_CB("Auto Clicker@@ac [event] ragdoll toy", added))
+        local conn2 = pf and pf.ChildAdded:Connect(_CB("Auto Clicker@@ac [event] ragdoll toy plot", added))
         task.spawn(_CL("Auto Clicker@@ac [spawn] ragdoll toy", function()
             pcall(function() rf:InvokeServer("PalletLightBrown", CFrame.new(hrp.Position + Vector3.new(0, 15, 0)), ro and ro.Rotation or Vector3.zero) end)
         end))
         local t0 = os.clock()
         while not found and os.clock() - t0 < 3 and alive() do _TW("Auto Clicker@@ac [wait] toy")(0.03) end
         pcall(function() conn:Disconnect() end)
+        if conn2 then conn2:Disconnect() end
         return found
     end
     -- [PATCH ragdoll-on-demand] RAGDOLL COMME RESONANCE (tbl12.Ragdoll) : seulement QUAND IL EN A BESOIN, puis le pallet est RETIRÉ. Une cible qui n'est PAS en ragdoll
@@ -117105,6 +117223,10 @@ Feature("Auto Clicker", function(F)
         local d = ToyRemote("MenuToys", "DestroyToy")
         if toy and toy.Parent and d then pcall(function() d:FireServer(toy) end) end
     end
+    local function Accepts(char)   -- [PATCH pose-pallet] PNJ : oui ; joueur : seulement s'il a écrit « pose ok »
+        local plr = game:GetService("Players"):GetPlayerFromCharacter(char)
+        return not plr or (AC.OptIn ~= nil and AC.OptIn[plr.UserId] == true)
+    end
     local function Ragdoll(char, torso, flag)   -- bloquant (task.spawn)
         if ragBusy then return end
         ragBusy = true
@@ -117116,27 +117238,53 @@ Feature("Auto Clicker", function(F)
             local main = sound and toy:WaitForChild("Main", 0.5)
             if not (main and OwnPart(sound)) then ragFailAt = os.clock() return end
             toy.Name = "RagdollRSC"
-            for _, c in ipairs(toy:GetChildren()) do if c:IsA("BasePart") then c.CanCollide = false end end
+            for _, c in ipairs(toy:GetDescendants()) do if c:IsA("BasePart") then c.CanCollide = false end end
             if not main:FindFirstChild("RagdollBP") then
                 local bp = Instance.new("BodyPosition")
                 bp.Name, bp.D, bp.MaxForce, bp.Position = "RagdollBP", 1500, Vector3.new(math.huge, math.huge, math.huge), Vector3.new(0, 100000, 0)
                 bp.Parent = main
             end
+            -- [PATCH pose-pallet] la racine (SoundPart) d'une pallet est décentrée : on vise avec le CENTRE de sa boîte, à plat
+            local off, tilt = CFrame.identity, CFrame.identity
+            local okBox, boxCF, size = pcall(toy.GetBoundingBox, toy)
+            if okBox then
+                local o = sound.CFrame:ToObjectSpace(boxCF)
+                if o.Position.Magnitude < 10 then off = o end
+                if size.X < size.Y and size.X < size.Z then tilt = CFrame.Angles(0, 0, math.pi / 2)
+                elseif size.Z < size.Y and size.Z < size.X then tilt = CFrame.Angles(-math.pi / 2, 0, 0) end
+            end
+            local bp = main:FindFirstChild("RagdollBP")
             local job = { char, torso, flag }
+            local tries = {}                        -- [PATCH ragdoll-tournee] essais par perso pendant cette tournée
             while job do
-                local t0 = os.clock()
-                while alive() and not job[3].Value and main.Parent and job[1].Parent and job[2].Parent and os.clock() - t0 < 0.5 do
+                local t0, n = os.clock(), 0
+                while alive() and Accepts(job[1]) and not job[3].Value and main.Parent and job[1].Parent and job[2].Parent and os.clock() - t0 < 0.8 do
+                    n += 1
+                    if not IsOwnerOf(sound) then Grab(sound) end
                     pcall(function()
-                        sound.Position = job[2].Position
-                        sound.AssemblyLinearVelocity = Vector3.new(0, -10, 0)
+                        local pos = job[2].Position + Vector3.new(0, (n % 2 == 1) and 1.6 or 0, 0)   -- au-dessus puis dans le torse
+                        if bp then bp.Position = pos end
+                        sound.CFrame = CFrame.new(pos) * tilt * off:Inverse()
+                        sound.AssemblyLinearVelocity = Vector3.new(0, -40, 0)
+                        sound.AssemblyAngularVelocity = Vector3.zero
                     end)
-                    _TW("Auto Clicker@@ac [wait] ragdoll")(0.1)
+                    RunService.Heartbeat:Wait()
                 end
                 if not job[3].Value then ragFailAt = os.clock() end
+                tries[job[1]] = (tries[job[1]] or 0) + 1
                 job = nil
-                for c, w in pairs(ragWait) do      -- une autre cible debout attend ? on la ragdoll avec le même pallet avant de le retirer
-                    ragWait[c] = nil
-                    if c.Parent and w[2].Parent and not w[3].Value and os.clock() - w[4] < 0.4 then job = { c, w[2], w[3] } break end
+                local pick, least = nil, 3          -- d'abord ceux pas encore essayés, puis les manqués (3 essais max)
+                for c, w in pairs(ragWait) do
+                    if not (c.Parent and w[2].Parent and not w[3].Value and os.clock() - w[4] < 0.4) then
+                        ragWait[c] = nil
+                    elseif (tries[c] or 0) < least then
+                        pick, least = c, tries[c] or 0
+                    end
+                end
+                if pick then
+                    local w = ragWait[pick]
+                    ragWait[pick] = nil
+                    job = { pick, w[2], w[3] }
                 end
             end
         end)
@@ -117148,6 +117296,7 @@ Feature("Auto Clicker", function(F)
         local hum = char:FindFirstChildOfClass("Humanoid")
         local flag = hum and hum:FindFirstChild("Ragdolled")
         if not flag or flag.Value then return end            -- déjà en ragdoll : rien à faire
+        if not Accepts(char) then return end                 -- [PATCH pose-pallet]
         if ragBusy then ragWait[char] = { char, torso, flag, os.clock() } return end
         if os.clock() - ragFailAt < 0.5 then return end
         task.spawn(_CL("Auto Clicker@@ac [spawn] ragdoll toy", Ragdoll), char, torso, flag)
