@@ -1,6 +1,7 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH dice-steps] Morph > Dice-Color : « Color Speed » = vitesse de passage des couleurs ; « Fluidity Color » = 10 à 60 changements de couleur par seconde (tout le monde) ; l'ancien « Color Fluidity » s'appelle « 2nd Color ». Non testé en jeu.
 -- [PATCH dice-fluidity] Morph > Dice-Color : nouveau slider « Color Fluidity » (remplace « Fluid On My Screen », 100 % par défaut), « Color Speed » jusqu'à 3 tours par seconde, aussi sur « Turbo fluide » et « Aléatoire ». Non testé en jeu.
 -- [PATCH morph-dice-color] Morph > nouveau sous-onglet « Dice-Color » : 11 modes de couleur pour TES DiceBig / DiceSmall (sans limite, animation 30 fois par seconde), court TP serveur automatique au-delà de 30 studs, toggle « Dice Color » (aucune touche par défaut). Non testé en jeu.
 -- [PATCH pose-pallet / snake-pick] Poses : pallet de ragdoll centrée à plat sur le torse (aussi depuis ton plot), seulement sur les joueurs qui ont écrit « pose ok » (PNJ inchangés). Serpent : choix de la tête au clic réparé. Non testé en jeu.
@@ -116630,7 +116631,7 @@ Feature("Dice Color", function(F)
     local D = {
         On = false, Gen = 0, Busy = false, Mode = "Arc-en-ciel",
         A = Color3.fromRGB(0, 255, 80), B = Color3.fromRGB(0, 140, 255), C = Color3.fromRGB(255, 0, 170),
-        Speed = 50, Fluid = 100, LocalAt = 0, Hooks = {}, Local = {}, Budget = 0, LastStep = 0, MeterAt = 0, SmoothConn = nil, List = {}, ListAt = 0, Cursor = 0, TPAt = 0, TPBusy = false,
+        Speed = 50, Steps = 60, Fluid = 100, LocalAt = 0, Hooks = {}, Local = {}, Budget = 0, LastStep = 0, MeterAt = 0, SmoothConn = nil, List = {}, ListAt = 0, Cursor = 0, TPAt = 0, TPBusy = false,
         LastTP = setmetatable({}, { __mode = "k" }),
         Regrab = true, SkipHeld = true, PauseGrab = true,
         Base = nil, NoBeam = false, Dirty = false, CleanAt = 0,   -- couleur de base de ta ligne (ColorSequence)
@@ -116716,6 +116717,7 @@ Feature("Dice Color", function(F)
     -- ───── couleurs ─────
     local function HSV(h) return Color3.fromHSV(h % 1, 1, 1) end
     local function ColorFor(e, i, n, t, rootPos)
+        t = math.floor(t * D.Steps) / D.Steps   -- [PATCH dice-steps] la couleur ne change que D.Steps fois par seconde
         local m, phase = D.Mode, t * D.Speed * 0.03   -- [PATCH dice-fluidity] 100 % = 3 tours par seconde
         if m == "Fixe" then return D.A
         elseif m == "Turbo fluide" then return HSV(phase)
@@ -117106,7 +117108,8 @@ Feature("Dice Color", function(F)
     Picker(CT, "Color C", "C", When("Alterné"))
     Slider(CT, "Color Speed", "Speed", 1, 100, 1, " %", "Vitesse des modes animés (100 % = 3 tours de couleurs par seconde).",
         When("Turbo fluide", "Aléatoire", "Arc-en-ciel", "Arc-en-ciel étalé", "Vague", "Dégradé", "Alterné", "Pulsation", "Police"))
-    CT:CreateSlider({ Name = "Color Fluidity", Icon = "spline", Min = 0, Max = 100, Default = D.Fluid, Step = 1, Suffix = " %", Flag = "dice.fluid", ShowIf = Animated,
+    Slider(CT, "Fluidity Color", "Steps", 10, 60, 1, " /s", "Nombre de changements de couleur par seconde : 60 = le plus fluide, 10 = saccadé. La vitesse se règle avec Color Speed.", Animated)
+    CT:CreateSlider({ Name = "2nd Color", Icon = "palette", Min = 0, Max = 100, Default = D.Fluid, Step = 1, Suffix = " %", Flag = "dice.second", ShowIf = Animated,
         Tooltip = "Fondu sur TON écran : 100 % = nouvelle couleur à chaque image, 0 % = seulement les couleurs envoyées par le serveur. Les autres joueurs voient toujours celles du serveur.",
         Callback = function(v)
             D.Fluid = tonumber(v) or D.Fluid
