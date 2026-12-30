@@ -1,6 +1,11 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH snake-wall-smooth] Serpent : montée des murs anticipée et progressive (« Transition des murs »). Non testé en jeu.
+-- [PATCH snake-attach] Serpent : toi, le pilote et les passagers êtes accrochés au toy (position et rotation suivies). Non testé en jeu.
+-- [PATCH snake-jumpoff / snake-tp / snake-blacklist] Serpent : « Saut = descendre », petit TP invisible pour prendre pilote / passagers trop loin, black-list multi-choix. Non testé en jeu.
+-- [PATCH snake-emotes] Morph > Serpent > Pilote : emotes des passagers (aléatoires ou la même pour tous), ragdoll de Control > Poses, accord « pose ok », 31 studs (25 avec vagues). Non testé en jeu.
+-- [PATCH sticky-list] Security > Anti Kick : bouton « Détecter les toys collants » retiré ; « Sticky Type » contient directement Shuriken, Kunai, Katana, Cleaver, Pencil, Pickaxe, Rusty Fork + Custom. Non testé en jeu.
 -- [PATCH reach-fixe] Reach + « Parts » : la ligne bleue dessinée par le script est supprimée. Sur une pièce fixe (mur, décor), c'est maintenant la VRAIE prise du jeu (ligne, son, molette ; la pièce ne bouge pas). Non testé en jeu.
 -- [PATCH araignee-murs] Araignée : pieds et articulations posés SUR les murs (plus dedans), corps qui se cabre à l'approche, regard vers le mur = monter / regard opposé = descendre, reste accrochée à l'arrêt, passage du rebord, « Vitesse sur les murs » (45 %). Non testé en jeu.
 -- [PATCH serpent-methode] Morph > Serpent > « Méthode de virage » : « Par défaut » ou « Caméra (x2) » (suit la caméra 2 fois plus vite) + toggle « Souris libre ». Non testé en jeu.
@@ -64220,6 +64225,41 @@ Feature("Morph Sphere", function(F)
     end
 
     -- [PATCH morph-wall-air-speed] mur le plus proche autour de la boule (8 directions à plat + ta direction) : renvoie sa normale (côté boule) ou nil. Murs = surfaces raides (|Normal.Y| < 0,6)
+    -- [PATCH snake-wall-smooth] Serpent : il voit le mur à l'avance et monte en courbe ; le dos tourne progressivement (montée, sommet, plafond)
+    function M.SnakeWallStep(core, cpos, R0, dir, mv, wallN, dt, now)
+        local UP = Vector3.new(0, 1, 0)
+        local goal = wallN or UP
+        local range = M.SnakeWallSmooth or 9
+        if not wallN and M.SnakeWall and not M.Fly and mv.Magnitude > 0.05 and dir.Magnitude > 0.05 and now > (M.WallOffT or 0) then
+            local d = Vector3.new(dir.X, 0, dir.Z)
+            if d.Magnitude > 0.05 then
+                d = d.Unit
+                local hit = Workspace:Raycast(cpos, d * (R0 + range), rayParams)
+                -- un vrai mur (pas une petite marche) : il doit aussi être là 3 studs plus haut
+                if hit and math.abs(hit.Normal.Y) < 0.6 and d:Dot(-hit.Normal) > 0.35
+                    and Workspace:Raycast(cpos + Vector3.new(0, 3, 0), d * (R0 + range + 1), rayParams) then
+                    local a = math.clamp(1 - (hit.Distance - R0) / range, 0, 1)
+                    a = a * a * (3 - 2 * a)                                  -- départ et arrivée en douceur
+                    local sp = math.max(M.SnakeSpd or 0, 8)
+                    local ang = a * math.pi / 2
+                    core.AssemblyLinearVelocity = d * (math.cos(ang) * sp) + UP * (math.sin(ang) * sp + Workspace.Gravity * dt)
+                    goal = UP:Lerp(hit.Normal, a).Unit
+                end
+            end
+        end
+        local cur = M.SnakeUpS or UP
+        local angle = math.acos(math.clamp(cur:Dot(goal), -1, 1))
+        if angle > 0.001 then
+            local axis = cur:Cross(goal)
+            if axis.Magnitude < 0.001 then axis = cur:Cross(M.SnakeFace or Vector3.new(1, 0, 0)) end
+            if axis.Magnitude > 0.001 then
+                cur = CFrame.fromAxisAngle(axis.Unit, angle * (1 - math.exp(-7 * dt))):VectorToWorldSpace(cur).Unit
+            end
+        end
+        M.SnakeUpS = cur
+        M.SnakeUp = cur:Dot(UP) < 0.999 and cur or nil
+    end
+
     function M.FindWall(cpos, R0, dir)
         local reach = R0 + 2.5
         local bestN, bestD = nil, math.huge
@@ -65628,7 +65668,7 @@ Feature("Morph Sphere", function(F)
             end
         end
         M.SpiderUp = wdir and wallN or nil                           -- [PATCH morph-araignee]
-        M.SnakeUp = wdir and wallN or nil                            -- [PATCH morph-serpent] normale du mur / plafond
+        if M.Shape == "Snake" then M.SnakeWallStep(core, cpos, R0, dir, mv, wdir and wallN or nil, dt, now) end   -- [PATCH snake-wall-smooth]
         if wdir then
             M.WallT = now
             local sp = M.Shape == "Snake" and math.max(M.SnakeSpd or 0, 8) or M.Speed * boostMult   -- [PATCH serpent-tete-pilote]
@@ -65684,7 +65724,8 @@ Feature("Morph Sphere", function(F)
         if grounded and now - (M.SafeT or 0) > 0.5 then M.Safe, M.SafeT = cpos, now end
         local spaceDown = riderFree and (M.RiderJumpNow == true) or ((not riderFree) and UIS:IsKeyDown(Enum.KeyCode.Space))   -- [PATCH car-rider] saut = celui du joueur choisi
         if pilotOther then spaceDown = pilotJump end
-        if (pilotOther or not typing) and (not flying) and (grounded or wdir) and spaceDown and now - M.LastJump > 0.3 and not (M.Shape == "Car" and (M.Jump or 0) <= 0) then
+        if M.Shape == "Snake" and M.JumpOff and not pilotOther then spaceDown = false end   -- [PATCH snake-jumpoff]
+            if (pilotOther or not typing) and (not flying) and (grounded or wdir) and spaceDown and now - M.LastJump > 0.3 and not (M.Shape == "Car" and (M.Jump or 0) <= 0) then
             M.LastJump = now
             local lv = core.AssemblyLinearVelocity
             if wdir and not grounded and wallN.Y < -0.6 then                       -- [PATCH sphere-ceiling] saut depuis le plafond : on se décroche et on retombe
@@ -69381,6 +69422,14 @@ Feature("Morph Sphere", function(F)
             local G = M.SnakeGeo
             local other = M.SnakeMySeatCF and M.SnakeMySeatCF()      -- [PATCH serpent-tete-pilote]
             if other then return other end
+            if M.HeadRot then   -- [PATCH snake-attach] toi aussi tu es accroché à la tête (même rotation qu'elle)
+                local h = 0
+                if G and M.SnakeSeat == "Head" then
+                    local hh = M.SnakeHeadRec and M.SnakeHeadRec.HalfT or G.Half
+                    h = 2 * hh - G.Half - G.Drop + 1.6
+                end
+                return CFrame.new(pos) * M.HeadRot * CFrame.new(0, h, 0)
+            end
             local f = M.SnakeFace
             if f and Vector3.new(f.X, 0, f.Z).Magnitude > 0.2 then yaw = math.atan2(-f.X, -f.Z) end
             if G and M.SnakeSeat == "Head" then
@@ -69493,6 +69542,9 @@ Feature("Morph Sphere", function(F)
         SK["Ramper"]:CreateToggle({ Keybind = false, Name = "Grimper aux murs", Icon = "brick-wall", Default = true, Flag = "morph.snake_wall",
             Tooltip = "Pousse vers un mur : la tête monte dessus et le corps suit.",
             Callback = function(v) M.SnakeWall = v and true or false end })
+        SK["Ramper"]:CreateSlider({ Name = "Transition des murs", Icon = "brick-wall", Min = 3, Max = 20, Default = 9, Step = 1, Suffix = " studs", Flag = "morph.snake_wallsmooth",
+            Tooltip = "Distance à laquelle le serpent commence à se redresser avant le mur. Plus grand = courbe plus large et plus douce.",
+            Callback = function(v) M.SnakeWallSmooth = tonumber(v) or 9 end })
         SK["Ramper"]:CreateDropdown({ Name = "Ma position", Icon = "users", Multi = false, Search = false, Flag = "morph.snake_seat",
             Items = { { Name = "Sur la tête", Icon = "arrow-up-to-line" }, { Name = "Dans la tête", Icon = "shrink" } },
             Default = "Sur la tête",
@@ -69722,35 +69774,87 @@ Feature("Morph Sphere", function(F)
                 return (sh.ResOwner and sh.ResOwner(part) == true) or IsPartOwner(part)
             end
             -- position MONDE d'une place : 1 = sur la tête, 2..6 = le long du corps
-            local function seatCF(seat, core, height)
-                local G, u = M.SnakeGeo, M.SnakeUp or Vector3.new(0, 1, 0)
-                if not G then return nil end
-                local pos, face
-                if seat == 1 then
-                    local hh = M.SnakeHeadRec and M.SnakeHeadRec.HalfT or G.Half
-                    pos = core.Position + u * (2 * hh - G.Half - G.Drop + height)
-                    face = M.SnakeFace
-                else
-                    local seg = (seat - 1) * math.max(1, math.ceil(4.5 / G.Step))
-                    if seg > G.Segs - 1 then return nil end
-                    local off = M.Offsets[seg * G.Ring + 1]
-                    if not off then return nil end
-                    local w = core.CFrame * off
-                    pos, face = w.Position + u * (math.max(G.Half - G.R, 0.3) + height), w.LookVector
-                end
-                local f = face and Vector3.new(face.X, 0, face.Z)
-                if f and f.Magnitude > 0.05 then return CFrame.lookAt(pos, pos + f.Unit) end
-                return CFrame.new(pos)
+        -- [PATCH snake-attach] rider ACCROCHÉ au toy : il suit sa position ET sa rotation (virages, vagues, pentes, murs, vol)
+        local function seatCF(seat, core, height)
+            local G, u = M.SnakeGeo, M.SnakeUp or Vector3.new(0, 1, 0)
+            if not G then return nil end
+            if seat == 1 then
+                local hh = M.SnakeHeadRec and M.SnakeHeadRec.HalfT or G.Half
+                local rot = M.HeadRot or CFrame.identity
+                return CFrame.new(core.Position) * rot * CFrame.new(0, 2 * hh - G.Half - G.Drop + height, 0)
             end
-            local function occRelease(seat, cool)
+            local seg = (seat - 1) * math.max(1, math.ceil(4.5 / G.Step))
+            if seg > G.Segs - 1 then return nil end
+            local function at(s)
+                local off = s >= 0 and s <= G.Segs - 1 and M.Offsets[s * G.Ring + 1]
+                return off and core.CFrame * off or nil
+            end
+            local w = at(seg)
+            if not w then return nil end
+            local ahead, behind = at(seg - 1) or w, at(seg + 1) or w
+            local look = ahead.Position - behind.Position
+            if look.Magnitude < 0.05 then look = w.LookVector end
+            local right = look:Cross(w.UpVector)
+            if right.Magnitude < 0.05 then right = w.RightVector end
+            right = right.Unit
+            local frame = CFrame.fromMatrix(w.Position, right, right:Cross(look.Unit))
+            return frame * CFrame.new(0, math.max(G.Half - G.R, 0.3) + height, 0)
+        end
+            -- [PATCH snake-emotes] emotes des passagers (places 2 à 6). Portée : 31 studs, 25 avec des vagues ; marge de 4 studs avant d'arrêter
+        function M.PassEmoteStop(o)
+            o.NeedTouch = false
+            if not o.Emoting then return end
+            o.Emoting = false
+            local sh, ch = shared(), o.Plr.Character
+            if ch and sh.PassFree then pcall(sh.PassFree, ch) end
+        end
+        -- [PATCH snake-emotes-moi] vrai seulement si TU es sur le serpent : à la tête (tu pilotes) ou à ta place de passager
+        function M.OnSnake()
+            if not (M.On and M.Shape == "Snake" and M.Core and M.Core.Parent) then return false end
+            local ch, me = Char()
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if not (me and hum and hum.Health > 0) then return false end
+            local sh = shared()
+            local my = (sh.RealPos and sh.RealPos()) or me.Position
+            local seat = M.SnakeMySeatCF and M.SnakeMySeatCF()
+            return (my - (seat and seat.Position or M.Core.Position)).Magnitude <= 12
+        end
+        -- [PATCH snake-emotes-liste] emotes tirés au sort en mode « Aléatoire (chacun) »
+        M.PassPool = { "Rat Dance", "Kazotsky Kick", "Mannrobics", "Reanimated", "Goopie", "Fresh", "Sequenzia", "Mr_WMD", "Take The L", "It's a Secret", "Caramelldansen", "Spooky Month", "Boogie Down", "Two", "Prince of Egypt", "Arona Dance", "Silly Billy" }
+        function M.PassEmote(o, ch, cf, vel, now)
+            local sh = shared()
+            local names = sh.ServerEmotes and sh.ServerEmotes.Order
+            local _, me = Char()
+            if not (M.PassOn and M.OnSnake() and names and #names > 0 and me and sh.PassPose and sh.PassOk(o.Plr)) then return M.PassEmoteStop(o) end
+            local my = (sh.RealPos and sh.RealPos()) or me.Position
+            local limit = (M.SnakeAmp or 0) > 0 and 25 or 31
+            if (o.Root.Position - my).Magnitude > (o.Emoting and limit + 4 or limit) then return M.PassEmoteStop(o) end
+            local e = o.Emo
+            if M.PassSame then
+                local name = M.PassName or names[1]
+                if not e or not e.Same or e.Name ~= name then e = { On = true, Same = true, Name = name, T0 = M.PassT0 or now } o.Emo = e end
+            elseif not e or e.Same or now - e.T0 >= (M.PassEvery or 12) then
+                local i = math.random(#M.PassPool)
+                if e and M.PassPool[i] == e.Name then i = i % #M.PassPool + 1 end
+                e = { On = true, Name = M.PassPool[i], T0 = now } o.Emo = e
+            end
+            e.BPM, e.Amp = 120, 1
+            o.Emoting = true
+            o.NeedTouch = not sh.PassPose(ch, cf, vel, e)   -- le pallet de ragdoll a besoin de CanTouch
+        end
+        local function occRelease(seat, cool)
                 local o = M.Occ[seat]
                 if not o then return end
                 M.Occ[seat] = nil
+                M.PassEmoteStop(o)
                 M.OccCool[o.Plr] = os.clock() + (cool or 8)
                 pcall(function()
                     for d, v in pairs(o.Orig) do if d.Parent then d.CanCollide, d.CanTouch = v[1], v[2] end end
                     if o.Ready and o.Root.Parent and owned(o.Root) then
-                        o.Root.CFrame = o.Root.CFrame + o.Root.CFrame.RightVector * 6 + Vector3.new(0, 2, 0)
+                        local cf = o.Root.CFrame
+                    local flat = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+                    local pos = cf.Position + cf.RightVector * 6 + Vector3.new(0, 2, 0)
+                    o.Root.CFrame = flat.Magnitude > 0.05 and CFrame.lookAt(pos, pos + flat.Unit) or CFrame.new(pos)
                         o.Root.AssemblyLinearVelocity, o.Root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
                     end
                     local line = grabRemote("DestroyGrabLine")
@@ -69760,13 +69864,26 @@ Feature("Morph Sphere", function(F)
                 end)
             end
             function M.PilotEject() for seat = 1, 6 do occRelease(seat, 10) end end
+        -- [PATCH snake-tp] petit TP invisible (même position « triche » que le Morph) pour prendre un joueur trop loin de toi
+        function M.PilotSpoof(cf)
+            local _, me = Char()
+            if not me then return end
+            M.PZSpoofCF, M.PZSpoofT = cf, tick()
+            me.CFrame = cf
+        end
+        local function farCF(root)
+            local _, me = Char()
+            local my = (M.PZWant and M.PZWant.Position) or (me and me.Position)
+            if my and (my - root.Position).Magnitude > 27 then return CFrame.new(root.Position - Vector3.new(0, 5, 0)) end
+            return nil
+        end
             local function occAcquire(seat, plr, root, hum)
                 local o = { Plr = plr, Root = root, Hum = hum, Orig = {} }
                 M.Occ[seat], M.OccBusy = o, true
                 task.spawn(function()
                     local ok, err = pcall(function()
                         local sh = shared()
-                        if not (sh.HoldAntiKick and sh.HoldAntiKick(plr, 5)) then
+                        if not (sh.HoldAntiKick and sh.HoldAntiKick(plr, 5, function() local cf = root.Parent and farCF(root) if cf then M.PilotSpoof(cf) end end)) then
                             Say("Pilote : anti-kick pas collé sur " .. plr.Name .. ", je ne le prends pas.", "Warning", 4)
                             if M.Occ[seat] == o then occRelease(seat, 15) end
                             return
@@ -69774,14 +69891,18 @@ Feature("Morph Sphere", function(F)
                         for _ = 1, 2 do
                             local _, me = Char()
                             if M.Occ[seat] ~= o or not (me and root.Parent) then return end
-                            if (me.Position - root.Position).Magnitude > 29 then break end
-                            local from = (me.CFrame * CFrame.new(0, 1.593, 0)).Position
+                            local tp = farCF(root)   -- [PATCH snake-tp]
+                            if tp then
+                                for _ = 1, 8 do M.PilotSpoof(tp) RunService.Heartbeat:Wait() end
+                                if M.Occ[seat] ~= o or not root.Parent then return end
+                            end
+                            local from = ((tp or me.CFrame) * CFrame.new(0, 1.593, 0)).Position
                             local cgl, egl = grabRemote("CreateGrabLine"), grabRemote("ExtendGrabLine")
                             if cgl then cgl:FireServer(root, CFrame.new()) end
                             if egl then egl:FireServer((root.Position - from).Magnitude) end
                             R.SetOwner:FireServer(root, CFrame.new(from, root.Position))
                             local t0 = os.clock()
-                            while os.clock() - t0 < 0.5 and root.Parent and not owned(root) do RunService.Heartbeat:Wait() end
+                            while os.clock() - t0 < 0.5 and root.Parent and not owned(root) do if tp then M.PilotSpoof(tp) end RunService.Heartbeat:Wait() end
                             if M.Occ[seat] ~= o then return end
                             if owned(root) then
                                 o.Ready = true
@@ -69797,6 +69918,7 @@ Feature("Morph Sphere", function(F)
             end
             local function eligible(plr, now)
                 if plr == LP or (M.OccCool[plr] or 0) > now then return nil end
+                if M.PilotBlack and M.PilotBlack[plr.Name] then return nil end   -- [PATCH snake-blacklist]
                 for _, o in pairs(M.Occ) do if o.Plr == plr then return nil end end
                 local inPlot = plr:FindFirstChild("InPlot")
                 if inPlot and inPlot.Value then return nil end
@@ -69870,6 +69992,18 @@ Feature("Morph Sphere", function(F)
                     M.SnakeFace = new.Magnitude > 0.05 and new.Unit or f.Unit
                 end
 
+                do   -- [PATCH snake-attach] rotation de la tête : cap + inclinaison du chemin (montée, descente, vol) + mur
+                    local look = M.SnakeFace or cf.LookVector
+                    look -= u * look:Dot(u)
+                    if look.Magnitude <= 0.05 then look = u:Cross(Vector3.new(1, 0, 0.01)) end
+                    local off = M.Offsets[math.min(1, G.Segs - 1) * G.Ring + 1]
+                    local back = off and core.Position - (core.CFrame * off).Position
+                    local pitch = (back and back.Magnitude > 0.2) and math.clamp(back.Unit:Dot(u), -0.85, 0.85) or 0
+                    look = look.Unit * math.sqrt(1 - pitch * pitch) + u * pitch
+                    local right = look:Cross(u).Unit
+                    local goal = CFrame.fromMatrix(Vector3.zero, right, right:Cross(look))
+                    M.HeadRot = M.HeadRot and M.HeadRot:Lerp(goal, 1 - math.exp(-10 * dt)) or goal
+                end
                 local rec = M.SnakeHeadRec
                 if rec and not (rec.Model.Parent and rec.Part.Parent) then M.SnakeHeadRec, M.SnakeHeadClaim, rec = nil, nil, nil end
                 local pick = M.HeadPick                                  -- choisie pendant qu'une autre arrivait : on échange
@@ -69877,15 +70011,9 @@ Feature("Morph Sphere", function(F)
                 if rec and not M.Stash then
                     if IsPartOwner(rec.Part) then
                         rec.LostT = nil
-                        local look = M.SnakeFace or cf.LookVector
-                        look -= u * look:Dot(u)
-                        if look.Magnitude <= 0.05 then look = u:Cross(Vector3.new(1, 0, 0.01)) end
-                        if look.Magnitude > 0.05 then
-                            look = look.Unit
-                            local center = cf.Position - u * G.Drop + u * (rec.HalfT - G.Half)
-                            rec.Part.CFrame = CFrame.fromMatrix(center, look:Cross(u), u) * rec.Inv
-                            rec.Part.AssemblyLinearVelocity, rec.Part.AssemblyAngularVelocity = lv, Vector3.zero
-                        end
+                        local center = cf.Position - u * G.Drop + u * (rec.HalfT - G.Half)
+                        rec.Part.CFrame = CFrame.new(center) * M.HeadRot * rec.Inv
+                        rec.Part.AssemblyLinearVelocity, rec.Part.AssemblyAngularVelocity = lv, Vector3.zero
                     else
                         rec.LostT = rec.LostT or now
                         if now - (rec.OwnT or 0) > 1 / 20 then rec.OwnT = now GrabPart(rec.Part) end
@@ -69896,6 +70024,13 @@ Feature("Morph Sphere", function(F)
                 local gap = rec and math.max(rec.Len / 2 + G.Step / 2, G.Step) or 0
                 M.SnakeHeadGap = (M.SnakeHeadGap or 0) + (gap - (M.SnakeHeadGap or 0)) * (1 - math.exp(-4 * dt))
 
+                -- [PATCH snake-jumpoff] Espace = tu descends (le serpent se coupe). En vol, quand c'est toi qui pilotes, Espace sert toujours à monter.
+                local space = UIS:IsKeyDown(Enum.KeyCode.Space) and UIS:GetFocusedTextBox() == nil
+                if M.JumpOff and space and not M.SpaceWas and not (M.Fly and not (M.Occ[1] and M.Occ[1].Ready)) then
+                    task.defer(function() pcall(function() M.SnakeToggle:Set(false) end) end)
+                end
+                M.SpaceWas = space
+                
                 for seat, o in pairs(M.Occ) do
                     local ch = o.Plr.Character
                     if not (o.Plr.Parent and ch and o.Root.Parent == ch and o.Hum.Health > 0) then
@@ -69907,13 +70042,18 @@ Feature("Morph Sphere", function(F)
                         elseif owned(o.Root) then
                             o.LostT = nil
                             o.Root.CFrame = sc
-                            o.Root.AssemblyLinearVelocity, o.Root.AssemblyAngularVelocity = lv, Vector3.zero
-                            for _, d in ipairs(ch:GetDescendants()) do
-                                if d:IsA("BasePart") and (d.CanCollide or d.CanTouch) then
-                                    o.Orig[d] = o.Orig[d] or { d.CanCollide, d.CanTouch }
-                                    d.CanCollide, d.CanTouch = false, false
-                                end
+                            local vel = o.Prev and (sc.Position - o.Prev) / math.max(dt, 1 / 240) or lv
+                        if vel.Magnitude > 250 then vel = lv end
+                        o.Prev = sc.Position
+                        o.Root.AssemblyLinearVelocity, o.Root.AssemblyAngularVelocity = vel, Vector3.zero
+                        if seat > 1 then M.PassEmote(o, ch, sc, vel, now) end   -- [PATCH snake-emotes]
+                        for _, d in ipairs(ch:GetDescendants()) do
+                            if d:IsA("BasePart") then
+                                o.Orig[d] = o.Orig[d] or { d.CanCollide, d.CanTouch }
+                                d.CanCollide = false
+                                d.CanTouch = (o.NeedTouch and o.Orig[d][2]) or false
                             end
+                        end
                         else
                             o.LostT = o.LostT or now
                             if now - (o.OwnT or 0) > 0.1 then o.OwnT = now GrabPart(o.Root) end
@@ -69931,8 +70071,10 @@ Feature("Morph Sphere", function(F)
             end
 
             function M.SnakeReset()
+                M.SpaceWas = true
                 M.SnakeHeading, M.SnakeFace, M.SnakeSpd, M.SnakeAcc, M.SnakeRate = nil, nil, 0, 0, 0
                 M.SnakeHeadGap, M.HeadNext, M.HeadSkip = 0, 0, nil
+            M.HeadRot, M.SnakeUpS = nil, nil
             end
             function M.SnakeEnd()
                 M.SnakeSession += 1
@@ -70036,6 +70178,42 @@ Feature("Morph Sphere", function(F)
                 Callback = function(v) M.PilotFriends = v and true or false end })
             PB:CreateButton({ Name = "Faire descendre tout le monde", Icon = "log-out", Cooldown = 0, Flag = "morph.snake_eject",
                 Callback = function() M.PilotEject() end })
+        M.JumpOff, M.PilotBlack = true, {}
+        PB:CreateToggle({ Keybind = false, Name = "Saut = descendre", Icon = "log-out", Default = true, Flag = "morph.snake_jumpoff",
+            Tooltip = "Espace te fait descendre (le serpent se coupe) au lieu de le faire sauter. En vol, quand tu pilotes, Espace sert toujours à monter.",
+            Callback = function(v) M.JumpOff = v and true or false M.SpaceWas = true end })
+        MakePlayerPicker(PB, { Name = "Black-list (ne peuvent pas monter)", Multi = true, IncludeLocal = false, Flag = "morph.snake_blacklist",
+            Tooltip = "Ces joueurs ne sont jamais pris comme pilote ni comme passager.",
+            Callback = function(names)
+                local list = {}
+                for _, n in ipairs(names or {}) do list[n] = true end
+                M.PilotBlack = list
+                for seat, o in pairs(M.Occ) do if list[o.Plr.Name] then occRelease(seat, 3) end end
+            end })
+        M.PassOn, M.PassSame, M.PassEvery = false, false, 12
+        local srv = shared().ServerEmotes
+        local emoteNames = {}
+        for _, n in ipairs(srv and srv.Order or {}) do emoteNames[#emoteNames + 1] = n end
+        M.PassName = emoteNames[1]
+        pcall(function() PB:CreateSection("Emotes des passagers") end)
+        PB:CreateToggle({ Keybind = false, Name = "Emotes passagers", Icon = "party-popper", Default = false, Flag = "morph.snake_emotes",
+            Tooltip = "Les passagers qui ont écrit « pose ok » dans le chat sont mis en ragdoll et font des emotes (« stop » = arrêt). Portée 31 studs, 25 quand « Amplitude » (vagues) est au-dessus de 0. Seulement quand tu es sur le serpent (pilote ou passager).",
+            Callback = function(v) M.PassOn = v and true or false M.PassT0 = os.clock() end })
+        local modeDD = PB:CreateDropdown({ Name = "Mode d'emote", Icon = "shuffle", Multi = false, Search = false, Flag = "morph.snake_emotemode",
+            Items = { "Aléatoire (chacun)", "La même pour tous" }, Default = "Aléatoire (chacun)",
+            Callback = function(v)
+                if type(v) == "table" then v = v[1] or next(v) end
+                M.PassSame = v == "La même pour tous" M.PassT0 = os.clock()
+            end })
+        PB:CreateDropdown({ Name = "Emote pour tous", Icon = "party-popper", Multi = false, Search = true, Flag = "morph.snake_emotename",
+            Items = emoteNames, Default = emoteNames[1], ShowIf = { Item = modeDD, In = { "La même pour tous" } },
+            Callback = function(v)
+                if type(v) == "table" then v = v[1] or next(v) end
+                M.PassName, M.PassT0 = v, os.clock()
+            end })
+        PB:CreateSlider({ Name = "Changer toutes les", Icon = "timer", Min = 5, Max = 40, Default = 12, Step = 1, Suffix = " s", Flag = "morph.snake_emoteevery",
+            ShowIf = { Item = modeDD, In = { "Aléatoire (chacun)" } },
+            Callback = function(v) M.PassEvery = tonumber(v) or 12 end })
         end)()
 
         M.BuildStash(SF["Source"], "Snake", SB)
@@ -108917,10 +109095,22 @@ Feature("Security", function(F)
     S.Hold = {}   -- [PATCH smiley-antikick] joueurs tenus par Vinci : [plr] = heure à laquelle leur shuriken peut partir
     local function ClearAllShurikens() for plr in pairs(shur) do if not S.Hold[plr] then ClearShuriken(plr) end end end
     -- [PATCH antikick-types] type de toy collant + placement (position / rotation) réglables ; rangés dans S (limite de 200 locals)
+    -- [PATCH sticky-list] tous les toys collants (armes du jeu), en dur dans « Sticky Type » : { nom affiché, nom interne, icône }
+    S.KickToys = {
+        { "Shuriken", "NinjaShuriken", "140368128539182" },
+        { "Kunai", "NinjaKunai", "85197427890853" },
+        { "Katana", "NinjaKatana", "139546965155982" },
+        { "Cleaver", "ToolCleaver", "70617572473301" },
+        { "Pencil", "ToolPencil", "92908917595707" },
+        { "Pickaxe", "ToolPickaxe", "129936050231156" },
+        { "Rusty Fork", "ToolDiggingForkRusty", "99651991375781" },
+    }
     S.KickToyName = function()
         local ty = S.KickType
-        if ty == "Kunai" then return "NinjaKunai" elseif ty == "Katana" then return "NinjaKatana"
-        elseif ty == "Custom" and type(S.KickCustom) == "string" and S.KickCustom:gsub("%s", "") ~= "" then return (S.KickCustom:gsub("%s", "")) end
+        for _, toy in ipairs(S.KickToys) do
+            if toy[1] == ty then return toy[2] end
+        end
+        if ty == "Custom" and type(S.KickCustom) == "string" and S.KickCustom:gsub("%s", "") ~= "" then return (S.KickCustom:gsub("%s", "")) end
         return "NinjaShuriken"
     end
     S.KickCF = function()
@@ -110359,9 +110549,12 @@ Feature("Security", function(F)
                 S.KickOn = on and true or false
                 if not S.KickOn then task.spawn(_CL("Security@@kickoff [spawn]", ClearAllShurikens)) end
             end })
-        KA:CreateDropdown({ Name = "Sticky Type", Icon = "sliders-horizontal", Multi = false, Search = false, Flag = "sec.kick_type", ShowIf = "sec.kick",
-            Items = { { Name = "Shuriken", Icon = "rbxassetid://140368128539182" }, { Name = "Kunai", Icon = "rbxassetid://85197427890853" }, { Name = "Katana", Icon = "rbxassetid://139546965155982" }, { Name = "Custom", Icon = "pencil" } }, Default = "Shuriken",
-            Tooltip = "Quel toy collant est posé sur les joueurs protégés. Shuriken = comme Resonance · Kunai · Katana · Custom = le nom interne d'un autre toy qui a un StickyPart (à écrire dans « Custom Toy Name »). Changer de type repose les toys tout de suite.",
+        local kickItems = {}
+        for _, toy in ipairs(S.KickToys) do kickItems[#kickItems + 1] = { Name = toy[1], Icon = "rbxassetid://" .. toy[3] } end
+        kickItems[#kickItems + 1] = { Name = "Custom", Icon = "pencil" }
+        KA:CreateDropdown({ Name = "Sticky Type", Icon = "sliders-horizontal", Multi = false, Search = true, Flag = "sec.kick_type", ShowIf = "sec.kick",
+            Items = kickItems, Default = "Shuriken",
+            Tooltip = "Quel toy collant est posé sur les joueurs protégés. Shuriken = comme Resonance · Custom = nom interne écrit à la main. Changer de type repose les toys tout de suite.",
             Callback = function(v)
                 if type(v) == "table" then v = v[1] or next(v) end
                 S.KickType = tostring(v or "Shuriken")
@@ -117573,6 +117766,64 @@ do   -- [PATCH ac-simple] emote commune + UN seul bloc pour changer une cible (s
             local e = p.Emote
             e.Name, e.BPM, e.Amp, e.T0 = S.Name, 120 * S.Speed, S.Amp, S.T0
             return p
+        end
+    end
+
+    do   -- [PATCH snake-emotes] emotes + ragdoll de Control > Poses, prêtés aux passagers du Serpent
+        local sh = _G.INVINCIBLE_Shared
+        local posed = setmetatable({}, { __mode = "k" })
+        sh.PassOk = function(plr) return AC.OptIn ~= nil and AC.OptIn[plr.UserId] == true end   -- « pose ok » dans le chat, « stop » pour arrêter
+        sh.PassFree = function(char)
+            if not posed[char] then return end
+            posed[char] = nil
+            for limb, att in pairs(ORIG_LO) do
+                local part = char:FindFirstChild(limb)
+                local sock = part and part:FindFirstChild("BallSocketConstraint")
+                if sock and sock.Attachment1 then
+                    sock.LimitsEnabled, sock.TwistLimitsEnabled = true, true
+                    sock.Attachment1.Position = att
+                end
+            end
+        end
+        -- renvoie true quand le joueur est en ragdoll et posé ; sinon demande le ragdoll (pallet) et renvoie false
+        sh.PassPose = function(char, cf, vel, emote)
+            local torso = char:FindFirstChild("Torso")
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local flag = hum and hum:FindFirstChild("Ragdolled")
+            if not (torso and flag and AC.EmoteApply) then return false end
+            if not flag.Value then RagKeep(nil, char, torso) return false end
+            local pose = { Rot = {}, LimbOff = {}, Offset = CFrame.new(), Emote = emote }
+            for k, v in pairs(ORIG_LO) do pose.LimbOff[k] = v end
+            local P = AC.EmoteApply(pose)
+            posed[char] = true
+            local tcf = cf * CFrame.new(P.Offset.Position)
+            if P.Extra then tcf = tcf * P.Extra end
+            torso.CFrame = tcf
+            torso.AssemblyLinearVelocity, torso.AssemblyAngularVelocity = vel, Vector3.zero
+            for limb in pairs(JOINT) do
+                local part = char:FindFirstChild(limb)
+                if part and part.AssemblyRootPart ~= torso.AssemblyRootPart then
+                    local rot = P.Rot[limb] or Vector3.zero
+                    local turn = tcf.Rotation * CFrame.Angles(math.rad(rot.X), math.rad(rot.Y), math.rad(rot.Z))
+                    local sock = part:FindFirstChild("BallSocketConstraint")
+                    local a0, a1 = sock and sock.Attachment0, sock and sock.Attachment1
+                    if a0 and a1 then
+                        if a0.Parent ~= torso then a0, a1 = a1, a0 end
+                        sock.LimitsEnabled, sock.TwistLimitsEnabled = false, false
+                        a0, a1 = sock.Attachment0, sock.Attachment1
+                        a1.Position = P.LimbOff[limb] or ORIG_LO[limb]
+                        if a0.Parent ~= torso then a0, a1 = a1, a0 end
+                        local pivot = part.CFrame:PointToObjectSpace(a1.WorldPosition)
+                        part.CFrame = CFrame.new(a0.WorldPosition) * turn * CFrame.new(-pivot)
+                    else
+                        local j = JOINT[limb]
+                        part.CFrame = tcf * CFrame.new(j.P) * CFrame.Angles(math.rad(rot.X), math.rad(rot.Y), math.rad(rot.Z)) * CFrame.new(j.C)
+                    end
+                    part.AssemblyLinearVelocity, part.AssemblyAngularVelocity = vel, Vector3.zero
+                    part.CanCollide = false
+                end
+            end
+            return true
         end
     end
 
