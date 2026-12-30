@@ -1,6 +1,8 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH console2] Version 2.17.46 EN CONSTRUCTION ; joueur Den5ezstorm32, exécuteur, dernier lancement, « Amuse Toi bien ». Non testé en jeu.
+-- [PATCH console] Version 2.0.0 BETA ; nouvelle bannière console (infos joueur / exécuteur / serveur) + temps de chargement. Non testé en jeu.
 -- [PATCH dice-toyaura] Dice-Color avec Toys Aura actif : plus de relâche des dés avant repeinture, 30 prises/s max au lieu de 90, « TP To Dice » bloqué. Non testé en jeu.
 -- [PATCH dice-tp-bouton] Morph > Dice-Color : plus de TP automatique ; bouton « TP To Dice » + slider « TP Duration » (1 à 10 s, 3 par défaut). Non testé en jeu.
 -- [PATCH dice-steps] Morph > Dice-Color : « Color Speed » = vitesse de passage des couleurs ; « Fluidity Color » = 10 à 60 changements de couleur par seconde (tout le monde) ; l'ancien « Color Fluidity » s'appelle « 2nd Color ». Non testé en jeu.
@@ -4188,22 +4190,63 @@ end
 
 -- ───── 1.6  BANNIÈRE CONSOLE (seule sortie de la console) ──────────────────
 do
-    local _banner = [[
-██╗███╗   ██╗██╗   ██╗██╗███╗   ██╗ ██████╗██╗██████╗ ██╗     ███████╗
-██║████╗  ██║██║   ██║██║████╗  ██║██╔════╝██║██╔══██╗██║     ██╔════╝
-██║██╔██╗ ██║██║   ██║██║██╔██╗ ██║██║     ██║██████╔╝██║     █████╗  
-██║██║╚██╗██║╚██╗ ██╔╝██║██║╚██╗██║██║     ██║██╔══██╗██║     ██╔══╝  
-██║██║ ╚████║ ╚████╔╝ ██║██║ ╚████║╚██████╗██║██████╔╝███████╗███████╗
-╚═╝╚═╝  ╚═══╝  ╚═══╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝╚═╝╚═════╝ ╚══════╝╚══════╝
-
-INVINCIBLE - Version 1.0.0
-Made by Blue
-UI by Blue
-]]
-    -- une ligne = un print : la console ajoute l'heure devant chaque print, donc toutes les lignes restent alignées
-    for _, line in ipairs(string.split(_banner, "\n")) do
-        print(line == "" and " " or line)
+    local VERSION, CHANNEL = "2.17.46", "EN CONSTRUCTION"
+    _G.INVINCIBLE_BootAt = os.clock()
+    local function get(fn)   -- une info illisible affiche « ? » au lieu de bloquer le script
+        local ok, v = pcall(fn)
+        return ok and v and tostring(v) or "?"
     end
+    local Plrs = game:GetService("Players")
+    local lines = {}   -- [PATCH console3] tout est envoyé en UN seul print (lignes serrées) ; il commence par un saut de ligne, donc l'heure ne décale rien
+    local function out(text) lines[#lines + 1] = text end
+    local function row(name, value) out("  │  ◆ " .. name .. value) end
+
+    -- exécuteur : on essaie les fonctions que les exécuteurs proposent pour donner leur nom
+    local function executor()
+        for _, fn in ipairs({ identifyexecutor or false, getexecutorname or false }) do
+            if fn then
+                local ok, name, ver = pcall(fn)
+                if ok and type(name) == "string" and name ~= "" then
+                    return ver and (name .. "  " .. tostring(ver)) or name
+                end
+            end
+        end
+        return "non détecté"
+    end
+    -- dernier lancement : lu dans un fichier, puis remplacé par la date de maintenant
+    local now, last = get(function() return os.date("%d/%m/%Y à %H:%M") end), "inconnu (pas de fichiers)"
+    pcall(function()
+        local file = "INVINCIBLE_Config/last_launch.txt"
+        last = isfile(file) and readfile(file) or "premier lancement"
+        if not isfolder("INVINCIBLE_Config") then makefolder("INVINCIBLE_Config") end
+        writefile(file, now)
+    end)
+
+    local thick = string.rep("═", 62)
+    out(" ")
+    for _, line in ipairs({
+        [[      _____   ___    _______   ________________  __    ______]],
+        [[     /  _/ | / / |  / /  _/ | / / ____/  _/ __ )/ /   / ____/]],
+        [[     / //  |/ /| | / // //  |/ / /    / // __  / /   / __/]],
+        [[   _/ // /|  / | |/ // // /|  / /____/ // /_/ / /___/ /___]],
+        [[  /___/_/ |_/  |___/___/_/ |_/\____/___/_____/_____/_____/]],
+    }) do out(line) end
+    out(" ")
+    out("  " .. thick)
+    out("           v" .. VERSION .. "   •   " .. CHANNEL .. "   •   by Blue")
+    out("  " .. thick)
+    out(" ")
+    out("  ╭" .. string.rep("─", 62))
+    row("Créateur          : ", "Blue  (script + interface)")
+    row("Joueur            : ", "Den5ezstorm32")
+    row("Exécuteur         : ", executor())
+    row("Serveur           : ", get(function() return #Plrs:GetPlayers() .. "/" .. Plrs.MaxPlayers .. " joueurs  (place " .. game.PlaceId .. ")" end))
+    row("Lancé le          : ", now)
+    row("Dernier lancement : ", last)
+    out("  ╰" .. string.rep("─", 62))
+    print("\n" .. table.concat(lines, "\n"))
+    warn("  ⚠ Version " .. CHANNEL .. " : des bugs sont possibles.")
+    print("  ▸ Chargement en cours...")
 end
 
 -- ───── 1.7  OUTILS (Notify + Feature) ──────────────────────────────────────
@@ -120087,6 +120130,10 @@ Library:Notify({
     Title = "INVINCIBLE", Content = "Prêt — RightShift pour ouvrir / fermer l'interface.",
     Duration = 4, Type = "Info",
 })
+
+-- [PATCH console] fin du chargement
+print(("  ✔ INVINCIBLE prêt en %.1f s  •  RightShift pour ouvrir / fermer"):format(os.clock() - (_G.INVINCIBLE_BootAt or os.clock())))
+print("  ★ Amuse Toi bien ! ! !")
 
 -- [PATCH welcome] fenêtre de bienvenue, une seule fois (marqueur écrit dans INVINCIBLE_Config/welcome_seen.txt)
 pcall(function()
