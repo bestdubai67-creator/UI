@@ -1,6 +1,8 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH dice-toyaura] Dice-Color avec Toys Aura actif : plus de relâche des dés avant repeinture, 30 prises/s max au lieu de 90, « TP To Dice » bloqué. Non testé en jeu.
+-- [PATCH dice-tp-bouton] Morph > Dice-Color : plus de TP automatique ; bouton « TP To Dice » + slider « TP Duration » (1 à 10 s, 3 par défaut). Non testé en jeu.
 -- [PATCH dice-steps] Morph > Dice-Color : « Color Speed » = vitesse de passage des couleurs ; « Fluidity Color » = 10 à 60 changements de couleur par seconde (tout le monde) ; l'ancien « Color Fluidity » s'appelle « 2nd Color ». Non testé en jeu.
 -- [PATCH dice-fluidity] Morph > Dice-Color : nouveau slider « Color Fluidity » (remplace « Fluid On My Screen », 100 % par défaut), « Color Speed » jusqu'à 3 tours par seconde, aussi sur « Turbo fluide » et « Aléatoire ». Non testé en jeu.
 -- [PATCH morph-dice-color] Morph > nouveau sous-onglet « Dice-Color » : 11 modes de couleur pour TES DiceBig / DiceSmall (sans limite, animation 30 fois par seconde), court TP serveur automatique au-delà de 30 studs, toggle « Dice Color » (aucune touche par défaut). Non testé en jeu.
@@ -106230,6 +106232,7 @@ elseif mood == "spin" then roll = (now * 2.4) % TAU
     end
 
     local Main = Page("Toy")
+    if _G.INVINCIBLE_Shared then _G.INVINCIBLE_Shared.ToysAuraOn = function() return S.On end end   -- [PATCH dice-toyaura]
     tbl13.AuraToggle = Main:CreateToggle({ Name = "Toggle Toys Aura", Icon = "orbit", Default = false, Flag = "toyaura.on",
         Tooltip = "Tes toys se placent en forme (choisie avec « Forms », réglée dans l'onglet « Settings »).",
         Callback = function(on) S.On = on and true or false ScanAt = 0 if not S.On then ReleaseAll(false) if tbl13.Draw then tbl13.Draw.Reset() end end end })
@@ -116631,8 +116634,7 @@ Feature("Dice Color", function(F)
     local D = {
         On = false, Gen = 0, Busy = false, Mode = "Arc-en-ciel",
         A = Color3.fromRGB(0, 255, 80), B = Color3.fromRGB(0, 140, 255), C = Color3.fromRGB(255, 0, 170),
-        Speed = 50, Steps = 60, Fluid = 100, LocalAt = 0, Hooks = {}, Local = {}, Budget = 0, LastStep = 0, MeterAt = 0, SmoothConn = nil, List = {}, ListAt = 0, Cursor = 0, TPAt = 0, TPBusy = false,
-        LastTP = setmetatable({}, { __mode = "k" }),
+        Speed = 50, Steps = 60, Fluid = 100, LocalAt = 0, Hooks = {}, Local = {}, Budget = 0, LastStep = 0, MeterAt = 0, SmoothConn = nil, List = {}, ListAt = 0, Cursor = 0, TPTime = 3, TP = nil, TPBusy = false,
         Regrab = true, SkipHeld = true, PauseGrab = true,
         Base = nil, NoBeam = false, Dirty = false, CleanAt = 0,   -- couleur de base de ta ligne (ColorSequence)
         Dice = {}, NextId = 0, Conn = nil, Info = nil,
@@ -116827,16 +116829,19 @@ Feature("Dice Color", function(F)
     end
 
     local TP_FROM = 30                       -- au-delà, le serveur refuse la prise (limite du jeu : ~31 studs)
-    local TP_COOLDOWN = 1                    -- secondes mini entre deux TP pour le même dé
     local TP_UNDER = Vector3.new(0, 22, 0)   -- position « triche » sous le dé
     local function MyPos()
         local shared, root = _G.INVINCIBLE_Shared, MyRoot()
         if not root then return nil end
         return (shared and shared.RealPos and shared.RealPos()) or root.Position
     end
+    local function AuraOn()      -- [PATCH dice-toyaura]
+        local shared = _G.INVINCIBLE_Shared
+        return shared ~= nil and shared.ToysAuraOn ~= nil and shared.ToysAuraOn() == true
+    end
     local function Release(e)   -- dé déjà à toi : on relâche avant de reprendre, sinon le serveur peut ignorer la demande
         local po = e.Part:FindFirstChild("PartOwner")
-        if D.Regrab and not e.InHand and po and po.Value == LP.Name then
+        if D.Regrab and not AuraOn() and not e.InHand and po and po.Value == LP.Name then
             local drop = Remote("GrabEvents", "DestroyGrabLine")
             if drop then pcall(function() drop:FireServer(e.Part) end) end
         end
@@ -116846,36 +116851,15 @@ Feature("Dice Color", function(F)
         local sno = Remote("GrabEvents", "SetNetworkOwner")
         if sno then pcall(function() sno:FireServer(e.Part, CFrame.lookAt(from, e.Part.Position)) end) end
     end
-    -- COURT TP SERVEUR (même méthode que l'anti-grab de Security) : le serveur te voit sous le dé, rien ne bouge à ton écran
-    local function Teleport(e, colorNow, done)
-        local shared = _G.INVINCIBLE_Shared
-        if not (shared and shared.SpoofAcquire and e.Part.Parent) then return end
-        local S = shared.SpoofAcquire(CFrame.new(e.Part.Position - TP_UNDER), 0.6)
-        if not S then return end             -- position « triche » prise par une autre protection : on réessaie plus tard
-        D.LastTP[e.Die] = os.clock()
-        pcall(function()
-            local t0, tries = os.clock(), 0
-            Release(e)
-            repeat
-                if not D.On then break end
-                S.CF = CFrame.new(e.Part.Position - TP_UNDER)
-                SetLine(colorNow())
-                Claim(e, (S.CF * CFrame.new(0, 1.593, 0)).Position)
-                tries = tries + 1
-                RunService.Heartbeat:Wait()
-            until done(tries) or os.clock() - t0 > 0.65 or not (e.Part.Parent and alive())
-        end)
-        pcall(S.Stop)                        -- retour immédiat
+    local function TPPos()                   -- [PATCH dice-tp-bouton] d'où le serveur te voit pendant le TP du bouton
+        local S = D.TP
+        if S and not S.Done then return (S.CF * CFrame.new(0, 1.593, 0)).Position end
     end
     local function Grab(e, color)            -- modes fixes
-        local me = MyPos()
-        if not (me and e.Part.Parent) then return end
-        if (me - e.Part.Position).Magnitude < TP_FROM then
-            Release(e)
-            Claim(e, me)
-        else
-            Teleport(e, function() return color end, function(tries) return tries >= 6 and Matches(e.Die, color) end)
-        end
+        local me = TPPos() or MyPos()
+        if not (me and e.Part.Parent) or (me - e.Part.Position).Magnitude >= TP_FROM then return end
+        Release(e)
+        Claim(e, me)
     end
 
     -- ───── compteur + fluidité locale ─────
@@ -116936,18 +116920,18 @@ Feature("Dice Color", function(F)
     local function Fast()
         if not (D.Base or D.NoBeam) then SetInfo("Prends un objet une fois : je lis ta couleur de base, puis je peins.") return end
         if D.PauseGrab and Workspace:FindFirstChild("GrabParts") then Restore() SetInfo("En pause : tu tiens quelque chose.") return end
-        local me = MyPos()
+        local me = TPPos() or MyPos()
         if not me then return end
-        local now, refreshed = os.clock(), false
+        local now = os.clock()
         if now - D.ListAt >= 0.5 then        -- la liste des dés n'est relue que 2 fois par seconde
             D.List = Targets()
-            D.ListAt, refreshed = now, true
+            D.ListAt = now
             for i, e in ipairs(D.List) do e.Index = i Hook(e.Die) end
         end
-        local near, far = {}, {}
+        local near = {}
         for _, e in ipairs(D.List) do
             if e.Die.Parent and e.Part.Parent then
-                table.insert((e.Part.Position - me).Magnitude < TP_FROM and near or far, e)
+                if (e.Part.Position - me).Magnitude < TP_FROM then near[#near + 1] = e end
             end
         end
         local n = #D.List
@@ -116960,10 +116944,9 @@ Feature("Dice Color", function(F)
             for _, hk in pairs(D.Hooks) do hk.sent = 0 table.clear(hk.changes) end
             D.MeterAt = now
         end
-        if D.TPBusy then return end          -- pendant un TP le serveur te voit ailleurs : on attend
-        if n == 0 then Restore() return end
+        if #near == 0 then Restore() return end
         local lastHex
-        D.Budget = math.min(D.Budget + math.min(now - D.LastStep, 0.1) * PER_SEC, 3)
+        D.Budget = math.min(D.Budget + math.min(now - D.LastStep, 0.1) * (AuraOn() and 30 or PER_SEC), 3)
         D.LastStep = now
         local count = math.min(math.floor(D.Budget), #near)
         D.Budget = D.Budget - count
@@ -116978,22 +116961,6 @@ Feature("Dice Color", function(F)
             Release(e)
             Claim(e, me)
         end
-        -- dés éloignés : un TP à la fois, plus espacé s'il y a aussi des dés proches (pour garder la fluidité)
-        if #far > 0 and now - D.TPAt >= (#near > 0 and 2 or 0.25) then
-            local pick, oldest
-            for _, e in ipairs(far) do
-                local last = D.LastTP[e.Die] or -100
-                if now - last >= TP_COOLDOWN and (not oldest or last < oldest) then pick, oldest = e, last end
-            end
-            if pick then
-                D.TPAt, D.TPBusy = now, true
-                task.spawn(function()
-                    Teleport(pick, function() return ColorFor(pick, pick.Index, n, os.clock(), me) end, function(tries) return tries >= 8 end)
-                    D.TPBusy = false
-                    if not D.On then Restore() end
-                end)
-            end
-        end
     end
 
     local function Pass()
@@ -117003,6 +116970,7 @@ Feature("Dice Color", function(F)
         D.Busy = true
         local ok, err = pcall(function()
             local list, me = Targets()
+            me = TPPos() or me
             local n, t = #list, os.clock()
             local groups, order, done, owned = {}, {}, 0, 0
             for i, e in ipairs(list) do
@@ -117010,10 +116978,10 @@ Feature("Dice Color", function(F)
                 local far = (e.Part.Position - me).Magnitude >= TP_FROM
                 local mine = OwnedByMe(e)
                 if mine then owned = owned + 1 end
-                -- près : on vérifie owner + couleur. Loin : TP seulement si la COULEUR est mauvaise (et pas trop souvent)
-                if (mine or far) and Matches(e.Die, e.Color) then
+                -- près : on vérifie owner + couleur. Loin : hors de portée (utilise « TP To Dice »)
+                if mine and Matches(e.Die, e.Color) then
                     done = done + 1
-                elseif not (far and os.clock() - (D.LastTP[e.Die] or -100) < TP_COOLDOWN) then
+                elseif not far then
                     local key = e.Color:ToHex()
                     if not groups[key] then groups[key] = {} order[#order + 1] = key end
                     table.insert(groups[key], e)
@@ -117042,7 +117010,8 @@ Feature("Dice Color", function(F)
         Unwatch()
         if D.SmoothConn then D.SmoothConn:Disconnect() D.SmoothConn = nil end
         Unhook()
-        if was and not (D.Busy or D.TPBusy) then Restore() end   -- sinon le passage en cours la remet en finissant
+        if D.TP then pcall(D.TP.Stop) end
+        if was and not D.Busy then Restore() end   -- sinon le passage en cours la remet en finissant
         SetInfo("À l'arrêt.")
     end
     local function Start()
@@ -117052,7 +117021,7 @@ Feature("Dice Color", function(F)
         local gen = D.Gen
         Watch()
         if not (D.Base or D.NoBeam) then Say("Prends n'importe quel objet une fois pour que je lise ta couleur de base.", "Warning") end
-        D.List, D.ListAt, D.TPAt = {}, -10, -10
+        D.List, D.ListAt = {}, -10
         D.Budget, D.LastStep, D.MeterAt = 0, os.clock(), os.clock()
         D.SmoothConn = _TrackConn(RunService.Heartbeat:Connect(_CL("Dice Color@@smooth [Heartbeat]", SmoothFrame)))
         task.spawn(_CL("Dice Color@@loop [spawn]", function()
@@ -117135,6 +117104,46 @@ Feature("Dice Color", function(F)
     end
     A:CreateButton({ Name = "Spawn Big Dice", DoubleClick = false, Cooldown = 0.5, Callback = function() Spawn("DiceBig") end })
     A:CreateButton({ Name = "Spawn Small Dice", DoubleClick = false, Cooldown = 0.5, Callback = function() Spawn("DiceSmall") end })
+    -- [PATCH dice-tp-bouton] TP court tenu D.TPTime secondes sous le dé éloigné qui en a le plus autour de lui ; la boucle de peinture fait le reste
+    local function TPDice()
+        if D.TPBusy then return end
+        if not D.On then Say("Active « Dice Color » d'abord.", "Warning") return end
+        if AuraOn() then Say("Coupe « Toys Aura » d'abord : le TP ferait lâcher ses toys.", "Warning") return end
+        local shared = _G.INVINCIBLE_Shared
+        local list, me = Targets()
+        local best, score
+        for _, a in ipairs(list) do
+            if (a.Part.Position - me).Magnitude >= TP_FROM then
+                local count = 0
+                for _, o in ipairs(list) do
+                    if (o.Part.Position - a.Part.Position).Magnitude < 15 then count = count + 1 end
+                end
+                if not score or count > score then best, score = a, count end
+            end
+        end
+        if not best then Say("Aucun de tes dés n'est hors de portée.") return end
+        if not (shared and shared.SpoofAcquire) then Say("TP indisponible.", "Warning") return end
+        D.TPBusy = true
+        task.spawn(function()
+            local S = shared.SpoofAcquire(CFrame.new(best.Part.Position - TP_UNDER), 0.6)
+            if not S then
+                Say("Une autre protection utilise le TP : réessaie.", "Warning")
+            else
+                pcall(function()
+                    D.TP = S
+                    local t0 = os.clock()
+                    while D.On and alive() and not S.Done and best.Part.Parent and os.clock() - t0 < D.TPTime do
+                        S.CF = CFrame.new(best.Part.Position - TP_UNDER)
+                        RunService.Heartbeat:Wait()
+                    end
+                end)
+                pcall(S.Stop)
+            end
+            D.TP, D.TPBusy = nil, false
+        end)
+    end
+    A:CreateButton({ Name = "TP To Dice", DoubleClick = false, Cooldown = 0.5, Callback = TPDice })
+    Slider(A, "TP Duration", "TPTime", 1, 10, 1, " s", "Combien de temps le serveur te voit près du dé après « TP To Dice » (ton écran ne bouge pas).")
     D.Info = A:CreateLabel({ Text = "À l'arrêt." })
 
     OnCleanup(function() Stop() Restore() end)
