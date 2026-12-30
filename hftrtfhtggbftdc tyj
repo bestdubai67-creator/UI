@@ -116633,7 +116633,7 @@ Feature("Dice Color", function(F)
         Max = 20,
         LastTP = setmetatable({}, { __mode = "k" }),
         Interval = 0.2, Delay = 0, Regrab = true, SkipHeld = true, PauseGrab = true,
-        Restore = false, Normal = Color3.new(1, 1, 1),
+        Base = nil, NoBeam = false, Dirty = false, CleanAt = 0,   -- couleur de base de ta ligne (ColorSequence)
         Dice = {}, NextId = 0, Conn = nil, Info = nil,
     }
 
@@ -116749,11 +116749,61 @@ Feature("Dice Color", function(F)
         end
         return false
     end
-    local function SetLine(color)
+    local function FireLine(seq)
         local ev = Remote("DataEvents", "UpdateLineColorsEvent")
-        if ev then pcall(function() ev:FireServer(ColorSequence.new(color)) end) end
+        if ev then pcall(function() ev:FireServer(seq) end) end
         return ev ~= nil
     end
+    local function SetLine(color)
+        D.Dirty = true                        -- ta ligne n'a plus sa couleur de base
+        return FireLine(ColorSequence.new(color))
+    end
+    local function Restore()
+        if D.Dirty and D.Base and FireLine(D.Base) then
+            D.Dirty, D.CleanAt = false, os.clock()
+        end
+    end
+
+    -- ───── couleur de base : lue sur TA vraie ligne de grab (workspace.GrabParts > BeamPart > GrabBeam) ─────
+    -- Gardée dans un fichier, pour la retrouver au prochain lancement. Jamais lue pendant qu'une couleur de dé est appliquée.
+    local FILE = "INVINCIBLE_Config/dice_line.json"
+    local function Save(seq)
+        pcall(function()
+            local t = {}
+            for _, k in ipairs(seq.Keypoints) do t[#t + 1] = { k.Time, k.Value.R, k.Value.G, k.Value.B } end
+            if makefolder and isfolder and not isfolder("INVINCIBLE_Config") then makefolder("INVINCIBLE_Config") end
+            writefile(FILE, game:GetService("HttpService"):JSONEncode(t))
+        end)
+    end
+    pcall(function()
+        if not isfile(FILE) then return end
+        local keys = {}
+        for _, k in ipairs(game:GetService("HttpService"):JSONDecode(readfile(FILE))) do
+            keys[#keys + 1] = ColorSequenceKeypoint.new(k[1], Color3.new(k[2], k[3], k[4]))
+        end
+        D.Base = ColorSequence.new(keys)
+    end)
+    local function ReadLine(gp)
+        local function clean() return not D.Dirty and os.clock() - D.CleanAt > 1 end
+        if not clean() then return end
+        task.spawn(function()
+            local bp = gp:WaitForChild("BeamPart", 1)
+            local beam = bp and bp:WaitForChild("GrabBeam", 1)
+            task.wait(0.15)                    -- le jeu peut colorer la ligne juste après l'avoir créée
+            if not clean() then return end
+            if beam and beam.Parent then
+                D.Base = beam.Color
+                Save(beam.Color)
+            elseif not beam and gp.Parent and not D.Base then
+                D.NoBeam = true                -- ligne illisible : on peint quand même, sans remise de couleur
+                Say("Impossible de lire ta couleur de ligne : elle ne sera pas remise.", "Warning")
+            end
+        end)
+    end
+    _TrackConn(Workspace.ChildAdded:Connect(_CB("Dice Color@@grab [event]", function(o)
+        if o.Name == "GrabParts" then ReadLine(o) end
+    end)))
+    if Workspace:FindFirstChild("GrabParts") then ReadLine(Workspace:FindFirstChild("GrabParts")) end
 
     -- ───── un passage de peinture ─────
     local function Targets()
@@ -116828,6 +116878,7 @@ Feature("Dice Color", function(F)
     local function Pass()
         if D.Busy then return end
         if D.PauseGrab and Workspace:FindFirstChild("GrabParts") then SetInfo("En pause : tu tiens quelque chose.") return end
+        if not (D.Base or D.NoBeam) then SetInfo("Prends un objet une fois : je lis ta couleur de base, puis je peins.") return end
         D.Busy = true
         local ok, err = pcall(function()
             local list, me = Targets()
@@ -116856,6 +116907,10 @@ Feature("Dice Color", function(F)
                 for _, e in ipairs(g) do Grab(e, e.Color) end
             end
         end)
+        if D.Dirty and D.Base then
+            task.wait(0.25)                    -- laisse le serveur colorer le dé avant de remettre ta couleur
+            Restore()
+        end
         D.Busy = false
         if not ok then SetInfo("Erreur : " .. tostring(err)) end
     end
@@ -116865,7 +116920,7 @@ Feature("Dice Color", function(F)
         D.On = false
         D.Gen = D.Gen + 1
         Unwatch()
-        if was and D.Restore then SetLine(D.Normal) end
+        if was and not D.Busy then Restore() end   -- sinon le passage en cours la remet en finissant
         SetInfo("À l'arrêt.")
     end
     local function Start()
@@ -116874,6 +116929,7 @@ Feature("Dice Color", function(F)
         D.Gen = D.Gen + 1
         local gen = D.Gen
         Watch()
+        if not (D.Base or D.NoBeam) then Say("Prends n'importe quel objet une fois pour que je lise ta couleur de base.", "Warning") end
         task.spawn(_CL("Dice Color@@loop [spawn]", function()
             while D.On and D.Gen == gen and alive() do
                 Pass()
@@ -116907,7 +116963,7 @@ Feature("Dice Color", function(F)
     end
 
     CT:CreateToggle({ Name = "Dice Color", Default = false, Flag = "dice.on",
-        Tooltip = "ON : repeint les dés en continu avec le mode choisi. Change la couleur de ta ligne pendant la peinture.",
+        Tooltip = "ON : repeint les dés en continu avec le mode choisi. Ta ligne reprend sa couleur de base juste après chaque peinture.",
         Callback = function(v) if v then Start() else Stop() end end })
     CT:CreateDropdown({ Name = "Color Mode", Icon = "palette", Items = MODES, Default = D.Mode, Flag = "dice.mode",
         Callback = function(v)
@@ -116930,13 +116986,7 @@ Feature("Dice Color", function(F)
     Toggle(ST, "Release Before Repaint", "Regrab", "Relâche un dé déjà à toi juste avant de le reprendre. À tester : coupe-le si ça marche mieux sans.")
     Toggle(ST, "Skip Held Dice", "SkipHeld", "Ne touche pas aux dés qu'un autre joueur est en train de tenir.")
     Toggle(ST, "Pause While Grabbing", "PauseGrab", "Aucune peinture tant que tu tiens quelque chose.")
-    Toggle(ST, "Restore Line On Stop", "Restore", "Remet « My Line Color » quand tu coupes Dice Color.")
-    Picker(ST, "My Line Color", "Normal", nil, "Ta couleur habituelle (le script ne peut pas la lire tout seul).")
-
     local A = Tab:CreateBlock({ Name = "Dice Actions", Side = "Right" })
-    A:CreateButton({ Name = "Restore My Line", DoubleClick = false, Cooldown = 0.5,
-        Callback = function() SetLine(D.Normal) end })
-
     local spawning = false
     local function Spawn(name)
         local root = MyRoot()
@@ -116954,7 +117004,7 @@ Feature("Dice Color", function(F)
     A:CreateButton({ Name = "Spawn Small Dice", DoubleClick = false, Cooldown = 0.5, Callback = function() Spawn("DiceSmall") end })
     D.Info = A:CreateLabel({ Text = "À l'arrêt." })
 
-    OnCleanup(function() Stop() end)
+    OnCleanup(function() Stop() Restore() end)
 end)
 
 -- ───── 3.1b  AUTO-SAVE DE TOUS LES RÉGLAGES ───────────────────────────────────
