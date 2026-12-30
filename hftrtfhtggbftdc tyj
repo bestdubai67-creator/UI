@@ -1,7 +1,7 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
--- [PATCH morph-dice-color] Morph > nouveau sous-onglet « Dice-Color » : 10 modes de couleur pour TES DiceBig / DiceSmall, court TP serveur automatique au-delà de 30 studs, toggle « Dice Color » (aucune touche par défaut). Non testé en jeu.
+-- [PATCH morph-dice-color] Morph > nouveau sous-onglet « Dice-Color » : 11 modes de couleur pour TES DiceBig / DiceSmall (sans limite, animation 30 fois par seconde), court TP serveur automatique au-delà de 30 studs, toggle « Dice Color » (aucune touche par défaut). Non testé en jeu.
 -- [PATCH pose-pallet / snake-pick] Poses : pallet de ragdoll centrée à plat sur le torse (aussi depuis ton plot), seulement sur les joueurs qui ont écrit « pose ok » (PNJ inchangés). Serpent : choix de la tête au clic réparé. Non testé en jeu.
 -- [PATCH retake-invisible] Morph > Rider Drive coupé (sphère / cube / voiture) : reprise du contrôle sans TP à l'écran, ton perso reste où il est, le serveur te voit dans le morph. Non testé en jeu.
 -- [PATCH morph-tp-invisible] Morph : toggle « Player Pallet » (+ « Pallet Offset ») retiré, plus aucune pallet spawnée toute seule par la sphère. Position « triche » remise en place avant la caméra ; plus de vrai TP de secours sur le bouton « Charger ». Non testé en jeu.
@@ -116614,7 +116614,7 @@ end)
 -- Principe (Dice_Peindre) : le serveur recolore un dé avec la couleur de TA ligne au moment où tu prends sa propriété réseau.
 --   1) UpdateLineColorsEvent(couleur)  2) SetNetworkOwner(SoundPart du dé) -> le dé devient owner par toi
 -- Seulement TES dés (ton dossier SpawnedInToys ou ton plot).
--- Animation = on refait ces 2 étapes en boucle. Les dés qui ont la même couleur sont peints en un seul groupe.
+-- Modes animés : 30 mises à jour par seconde (90 prises/s max au total). Modes fixes : on ne repeint que les dés qui ne sont pas à jour.
 Feature("Dice Color", function(F)
     local RS, RunService, LP, Players, Workspace = F.RS, F.RunService, F.LP, F.Players, F.Workspace
     local Tab = _G.INVINCIBLE_DiceTabTmp or F.Tabs.Morph
@@ -116625,14 +116625,13 @@ Feature("Dice Color", function(F)
     local runId = _G.INVINCIBLE_RunId
     local function alive() return _G.INVINCIBLE_RunId == runId end
 
-    local MODES = { "Fixe", "Arc-en-ciel", "Arc-en-ciel étalé", "Vague", "Dégradé", "Alterné", "Pulsation", "Aléatoire", "Police", "Par taille" }
+    local MODES = { "Fixe", "Turbo fluide", "Arc-en-ciel", "Arc-en-ciel étalé", "Vague", "Dégradé", "Alterné", "Pulsation", "Aléatoire", "Police", "Par taille" }
     local D = {
         On = false, Gen = 0, Busy = false, Mode = "Arc-en-ciel",
         A = Color3.fromRGB(0, 255, 80), B = Color3.fromRGB(0, 140, 255), C = Color3.fromRGB(255, 0, 170),
-        Speed = 20, Types = { DiceBig = true, DiceSmall = true },
-        Max = 20,
+        Speed = 50, List = {}, ListAt = 0, Cursor = 0, TPAt = 0, TPBusy = false,
         LastTP = setmetatable({}, { __mode = "k" }),
-        Interval = 0.2, Delay = 0, Regrab = true, SkipHeld = true, PauseGrab = true,
+        Regrab = true, SkipHeld = true, PauseGrab = true,
         Base = nil, NoBeam = false, Dirty = false, CleanAt = 0,   -- couleur de base de ta ligne (ColorSequence)
         Dice = {}, NextId = 0, Conn = nil, Info = nil,
     }
@@ -116649,15 +116648,6 @@ Feature("Dice Color", function(F)
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if root and hum and hum.Health > 0 then return root end
     end
-    local function ToSet(v)
-        local s = {}
-        if type(v) ~= "table" then if v then s[v] = true end return s end
-        for key, val in pairs(v) do
-            if type(key) == "number" then s[type(val) == "table" and val.Name or val] = true elseif val then s[key] = true end
-        end
-        return s
-    end
-
     -- ───── liste des dés (1 scan au démarrage, puis seulement les nouveaux) ─────
     local function AddDie(o)
         if (o.Name == "DiceBig" or o.Name == "DiceSmall") and o:IsA("Model") and not D.Dice[o] then
@@ -116725,17 +116715,18 @@ Feature("Dice Color", function(F)
     -- ───── couleurs ─────
     local function HSV(h) return Color3.fromHSV(h % 1, 1, 1) end
     local function ColorFor(e, i, n, t, rootPos)
-        local m, phase = D.Mode, t * D.Speed / 100
+        local m, phase = D.Mode, t * D.Speed / 50
         if m == "Fixe" then return D.A
+        elseif m == "Turbo fluide" then return HSV(t * 2)
         elseif m == "Arc-en-ciel" then return HSV(phase)
         elseif m == "Arc-en-ciel étalé" then return HSV(phase + (i - 1) / n)
         elseif m == "Vague" then return HSV(phase - (e.Part.Position - rootPos).Magnitude / 30)
         elseif m == "Dégradé" then return D.A:Lerp(D.B, (math.sin(phase * 2 * math.pi) + 1) / 2)
         elseif m == "Alterné" then return ({ D.A, D.B, D.C })[(i - 1 + math.floor(phase * 3)) % 3 + 1]
         elseif m == "Pulsation" then return Color3.new():Lerp(D.A, 0.25 + 0.75 * (math.sin(phase * 2 * math.pi) + 1) / 2)
-        elseif m == "Aléatoire" then return HSV(math.random())
+        elseif m == "Aléatoire" then return HSV(math.noise(phase, i * 7.31) * 1.5)
         elseif m == "Police" then
-            return (i + math.floor(phase * 5)) % 2 == 0 and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(0, 60, 255)
+            return (i + math.floor(t * (1 + D.Speed / 50))) % 2 == 0 and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(0, 60, 255)
         elseif m == "Par taille" then return e.Die.Name == "DiceBig" and D.A or D.B
         end
         return D.A
@@ -116801,7 +116792,9 @@ Feature("Dice Color", function(F)
         end)
     end
     _TrackConn(Workspace.ChildAdded:Connect(_CB("Dice Color@@grab [event]", function(o)
-        if o.Name == "GrabParts" then ReadLine(o) end
+        if o.Name ~= "GrabParts" then return end
+        ReadLine(o)
+        if D.PauseGrab then Restore() end     -- tu prends un objet en pleine animation : ta couleur revient tout de suite
     end)))
     if Workspace:FindFirstChild("GrabParts") then ReadLine(Workspace:FindFirstChild("GrabParts")) end
 
@@ -116816,7 +116809,7 @@ Feature("Dice Color", function(F)
         for die, id in pairs(D.Dice) do
             if not die:IsDescendantOf(Workspace) then
                 D.Dice[die] = nil
-            elseif D.Types[die.Name] and OwnerName(die) == LP.Name then
+            elseif OwnerName(die) == LP.Name then
                 local part = die:FindFirstChild("SoundPart")
                 local who = held[die]
                 if part and not (D.SkipHeld and who and who ~= LP) then
@@ -116826,7 +116819,6 @@ Feature("Dice Color", function(F)
             end
         end
         table.sort(list, function(a, b) return a.Dist < b.Dist end)
-        while #list > D.Max do table.remove(list) end
         table.sort(list, function(a, b) return a.Id < b.Id end)   -- ordre stable : les couleurs ne sautent pas d'un dé à l'autre
         return list, me
     end
@@ -116847,32 +116839,91 @@ Feature("Dice Color", function(F)
         end
     end
 
-    local function Grab(e, color)
-        local sno, me = Remote("GrabEvents", "SetNetworkOwner"), MyPos()
-        if not (sno and me and e.Part.Parent) then return end
-        if (me - e.Part.Position).Magnitude < TP_FROM then
-            Release(e)
-            pcall(function() sno:FireServer(e.Part, CFrame.lookAt(me, e.Part.Position)) end)
-            return
-        end
-        -- COURT TP SERVEUR (même méthode que l'anti-grab de Security) : le serveur te voit sous le dé, rien ne bouge à ton écran
+    local function Claim(e, from)   -- demande la propriété : le serveur applique la couleur actuelle de ta ligne
+        local sno = Remote("GrabEvents", "SetNetworkOwner")
+        if sno then pcall(function() sno:FireServer(e.Part, CFrame.lookAt(from, e.Part.Position)) end) end
+    end
+    -- COURT TP SERVEUR (même méthode que l'anti-grab de Security) : le serveur te voit sous le dé, rien ne bouge à ton écran
+    local function Teleport(e, colorNow, done)
         local shared = _G.INVINCIBLE_Shared
-        if not (shared and shared.SpoofAcquire) then return end
+        if not (shared and shared.SpoofAcquire and e.Part.Parent) then return end
         local S = shared.SpoofAcquire(CFrame.new(e.Part.Position - TP_UNDER), 0.6)
-        if not S then return end             -- position « triche » prise par une autre protection : on réessaie au passage suivant
+        if not S then return end             -- position « triche » prise par une autre protection : on réessaie plus tard
         D.LastTP[e.Die] = os.clock()
         pcall(function()
             local t0, tries = os.clock(), 0
             Release(e)
             repeat
+                if not D.On then break end
                 S.CF = CFrame.new(e.Part.Position - TP_UNDER)
-                local from = (S.CF * CFrame.new(0, 1.593, 0)).Position
-                sno:FireServer(e.Part, CFrame.new(from, e.Part.Position))
+                SetLine(colorNow())
+                Claim(e, (S.CF * CFrame.new(0, 1.593, 0)).Position)
                 tries = tries + 1
                 RunService.Heartbeat:Wait()
-            until (tries >= 6 and Matches(e.Die, color)) or os.clock() - t0 > 0.65 or not (e.Part.Parent and D.On and alive())
+            until done(tries) or os.clock() - t0 > 0.65 or not (e.Part.Parent and alive())
         end)
         pcall(S.Stop)                        -- retour immédiat
+    end
+    local function Grab(e, color)            -- modes fixes
+        local me = MyPos()
+        if not (me and e.Part.Parent) then return end
+        if (me - e.Part.Position).Magnitude < TP_FROM then
+            Release(e)
+            Claim(e, me)
+        else
+            Teleport(e, function() return color end, function(tries) return tries >= 6 and Matches(e.Die, color) end)
+        end
+    end
+
+    -- ───── modes animés : une étape toutes les 1/30 s ─────
+    local TICK, PER_TICK = 1 / 30, 3         -- 3 prises par étape = 90 par seconde max : au-delà, risque de lag / kick
+    local function Fast()
+        if not (D.Base or D.NoBeam) then SetInfo("Prends un objet une fois : je lis ta couleur de base, puis je peins.") return end
+        if D.PauseGrab and Workspace:FindFirstChild("GrabParts") then Restore() SetInfo("En pause : tu tiens quelque chose.") return end
+        local me = MyPos()
+        if not me then return end
+        local now, refreshed = os.clock(), false
+        if now - D.ListAt >= 0.5 then        -- la liste des dés n'est relue que 2 fois par seconde
+            D.List = Targets()
+            D.ListAt, refreshed = now, true
+            for i, e in ipairs(D.List) do e.Index = i end
+        end
+        local near, far = {}, {}
+        for _, e in ipairs(D.List) do
+            if e.Die.Parent and e.Part.Parent then
+                table.insert((e.Part.Position - me).Magnitude < TP_FROM and near or far, e)
+            end
+        end
+        local n = #D.List
+        if refreshed then SetInfo(("Tes dés : %d (près : %d · loin : %d)"):format(n, #near, #far)) end
+        if D.TPBusy then return end          -- pendant un TP le serveur te voit ailleurs : on attend
+        if n == 0 then Restore() return end
+        local lastHex
+        for _ = 1, math.min(PER_TICK, #near) do          -- à tour de rôle quand il y a beaucoup de dés
+            D.Cursor = D.Cursor % #near + 1
+            local e = near[D.Cursor]
+            local color = ColorFor(e, e.Index, n, now, me)
+            local hex = color:ToHex()
+            if hex ~= lastHex then SetLine(color) lastHex = hex end
+            Release(e)
+            Claim(e, me)
+        end
+        -- dés éloignés : un TP à la fois, plus espacé s'il y a aussi des dés proches (pour garder la fluidité)
+        if #far > 0 and now - D.TPAt >= (#near > 0 and 2 or 0.25) then
+            local pick, oldest
+            for _, e in ipairs(far) do
+                local last = D.LastTP[e.Die] or -100
+                if now - last >= TP_COOLDOWN and (not oldest or last < oldest) then pick, oldest = e, last end
+            end
+            if pick then
+                D.TPAt, D.TPBusy = now, true
+                task.spawn(function()
+                    Teleport(pick, function() return ColorFor(pick, pick.Index, n, os.clock(), me) end, function(tries) return tries >= 8 end)
+                    D.TPBusy = false
+                    if not D.On then Restore() end
+                end)
+            end
+        end
     end
 
     local function Pass()
@@ -116903,7 +116954,6 @@ Feature("Dice Color", function(F)
                 if not (alive() and D.On) then break end
                 local g = groups[key]
                 if not SetLine(g[1].Color) then error("UpdateLineColorsEvent introuvable") end
-                if D.Delay > 0 then task.wait(D.Delay) end
                 for _, e in ipairs(g) do Grab(e, e.Color) end
             end
         end)
@@ -116920,7 +116970,7 @@ Feature("Dice Color", function(F)
         D.On = false
         D.Gen = D.Gen + 1
         Unwatch()
-        if was and not D.Busy then Restore() end   -- sinon le passage en cours la remet en finissant
+        if was and not (D.Busy or D.TPBusy) then Restore() end   -- sinon le passage en cours la remet en finissant
         SetInfo("À l'arrêt.")
     end
     local function Start()
@@ -116930,18 +116980,25 @@ Feature("Dice Color", function(F)
         local gen = D.Gen
         Watch()
         if not (D.Base or D.NoBeam) then Say("Prends n'importe quel objet une fois pour que je lise ta couleur de base.", "Warning") end
+        D.List, D.ListAt, D.TPAt = {}, -10, -10
         task.spawn(_CL("Dice Color@@loop [spawn]", function()
             while D.On and D.Gen == gen and alive() do
-                Pass()
-                task.wait(D.Interval)
+                if D.Mode == "Fixe" or D.Mode == "Par taille" then
+                    Pass()
+                    task.wait(0.2)
+                else
+                    local ok, err = pcall(Fast)
+                    if not ok then SetInfo("Erreur : " .. tostring(err)) end
+                    task.wait(TICK)
+                end
             end
         end))
     end
 
     -- ───── interface ─────
     local B = Tab:CreateBlock({ Name = "Dice-Color", Side = "Left" })
-    local TB = B:CreateTabbox({ Tabs = { "Couleur", "Cibles", "Réglages" }, Icons = { "palette", "dices", "sliders-horizontal" } })
-    local CT, TT, ST = TB["Couleur"], TB["Cibles"], TB["Réglages"]
+    local TB = B:CreateTabbox({ Tabs = { "Couleur", "Réglages" }, Icons = { "palette", "sliders-horizontal" } })
+    local CT, ST = TB["Couleur"], TB["Réglages"]
 
     local function Refresh() pcall(function() F.Library:RefreshConditions() end) end
     local function When(...)
@@ -116963,7 +117020,7 @@ Feature("Dice Color", function(F)
     end
 
     CT:CreateToggle({ Name = "Dice Color", Default = false, Flag = "dice.on",
-        Tooltip = "ON : repeint les dés en continu avec le mode choisi. Ta ligne reprend sa couleur de base juste après chaque peinture.",
+        Tooltip = "ON : repeint les dés en continu avec le mode choisi. Ta ligne reprend sa couleur de base quand tu prends un objet ou quand tu coupes.",
         Callback = function(v) if v then Start() else Stop() end end })
     CT:CreateDropdown({ Name = "Color Mode", Icon = "palette", Items = MODES, Default = D.Mode, Flag = "dice.mode",
         Callback = function(v)
@@ -116974,15 +117031,9 @@ Feature("Dice Color", function(F)
     Picker(CT, "Color A", "A", When("Fixe", "Dégradé", "Alterné", "Pulsation", "Par taille"), "Par taille : gros dés.")
     Picker(CT, "Color B", "B", When("Dégradé", "Alterné", "Par taille"), "Par taille : petits dés.")
     Picker(CT, "Color C", "C", When("Alterné"))
-    Slider(CT, "Color Speed", "Speed", 1, 100, 1, " %", "Vitesse des modes animés.",
+    Slider(CT, "Color Speed", "Speed", 1, 100, 1, " %", "Vitesse des modes animés (100 % = 2 tours de couleurs par seconde).",
         When("Arc-en-ciel", "Arc-en-ciel étalé", "Vague", "Dégradé", "Alterné", "Pulsation", "Police"))
 
-    TT:CreateDropdown({ Name = "Dice Types", Icon = "dices", Items = { "DiceBig", "DiceSmall" }, Multi = true, Search = false,
-        Default = { "DiceBig", "DiceSmall" }, Flag = "dice.types", Callback = function(v) D.Types = ToSet(v) end })
-    Slider(TT, "Max Dice", "Max", 1, 60, 1, "", "Les plus proches d'abord.")
-
-    Slider(ST, "Loop Delay", "Interval", 0.1, 3, 0.1, " s", "Pause entre deux passages.")
-    Slider(ST, "Color Delay", "Delay", 0, 0.6, 0.05, " s", "0 = immédiat. Monte à 0.1 ou plus si les dés prennent une mauvaise couleur (le serveur n'a pas eu le temps de changer ta ligne).")
     Toggle(ST, "Release Before Repaint", "Regrab", "Relâche un dé déjà à toi juste avant de le reprendre. À tester : coupe-le si ça marche mieux sans.")
     Toggle(ST, "Skip Held Dice", "SkipHeld", "Ne touche pas aux dés qu'un autre joueur est en train de tenir.")
     Toggle(ST, "Pause While Grabbing", "PauseGrab", "Aucune peinture tant que tu tiens quelque chose.")
