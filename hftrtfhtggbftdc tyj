@@ -1,6 +1,7 @@
 -- INVINCIBLE (démarreur automatique, comme Resonance) : le script complet est gardé dans `src`, exposé en getgenv().INVINCIBLE_SRC,
 -- ce qui permet à « Join With Script » de se sauvegarder et de se relancer seul après chaque téléportation. Rien à configurer.
 local src = [=[
+-- [PATCH morph-dice-color] Morph > nouveau sous-onglet « Dice-Color » : 10 modes de couleur pour TES DiceBig / DiceSmall, court TP serveur automatique au-delà de 30 studs, toggle « Dice Color » (aucune touche par défaut). Non testé en jeu.
 -- [PATCH pose-pallet / snake-pick] Poses : pallet de ragdoll centrée à plat sur le torse (aussi depuis ton plot), seulement sur les joueurs qui ont écrit « pose ok » (PNJ inchangés). Serpent : choix de la tête au clic réparé. Non testé en jeu.
 -- [PATCH retake-invisible] Morph > Rider Drive coupé (sphère / cube / voiture) : reprise du contrôle sans TP à l'écran, ton perso reste où il est, le serveur te voit dans le morph. Non testé en jeu.
 -- [PATCH morph-tp-invisible] Morph : toggle « Player Pallet » (+ « Pallet Offset ») retiré, plus aucune pallet spawnée toute seule par la sphère. Position « triche » remise en place avant la caméra ; plus de vrai TP de secours sur le bouton « Charger ». Non testé en jeu.
@@ -62840,11 +62841,12 @@ Feature("Morph Sphere", function(F)
     pcall(function() Tab:SetDescription("Tes toys forment une sphère, un cube, une voiture ou un serpent que tu pilotes") end)
     -- [PATCH morph-cube] 3 sous-onglets : « Sphère », « Cube » et « Voiture ». Si la lib refuse, tout reste dans l'onglet Morph.
     do
-        local okS, subs = pcall(function() return Tab:CreateSubTabs({ { Name = "Sphère", Icon = "globe" }, { Name = "Voiture", Icon = "car" }, { Name = "Serpent", Icon = "spline" }, { Name = "Araignée", Icon = "bug" } }) end)
+        local okS, subs = pcall(function() return Tab:CreateSubTabs({ { Name = "Sphère", Icon = "globe" }, { Name = "Voiture", Icon = "car" }, { Name = "Serpent", Icon = "spline" }, { Name = "Araignée", Icon = "bug" }, { Name = "Dice-Color", Icon = "dices" } }) end)
         if okS and type(subs) == "table" then
             _G.INVINCIBLE_CarTabTmp = subs[2] or subs["Voiture"]        -- [PATCH morph-car]
             _G.INVINCIBLE_SnakeTabTmp = subs[3] or subs["Serpent"]      -- [PATCH morph-serpent]
             _G.INVINCIBLE_SpiderTabTmp = subs[4] or subs["Araignée"]   -- [PATCH morph-araignee]
+            _G.INVINCIBLE_DiceTabTmp = subs[5] or subs["Dice-Color"]   -- [PATCH morph-dice-color]
             _G.INVINCIBLE_Shared = _G.INVINCIBLE_Shared or {}   -- [PATCH control-tab] « Control Toy » est maintenant dans l'onglet Control (ControlToyTab posé au démarrage)
             Tab = subs[1] or subs["Sphère"] or Tab
         end
@@ -116606,6 +116608,353 @@ Feature("Destroy Toys", function(F)
             _TW("DestroyToys@@L [wait] status")(1)
         end
     end))
+end)
+
+-- ───── ONGLET  Morph > Dice-Color ──────────────────────────────────────────
+-- Principe (Dice_Peindre) : le serveur recolore un dé avec la couleur de TA ligne au moment où tu prends sa propriété réseau.
+--   1) UpdateLineColorsEvent(couleur)  2) SetNetworkOwner(SoundPart du dé) -> le dé devient owner par toi
+-- Seulement TES dés (ton dossier SpawnedInToys ou ton plot).
+-- Animation = on refait ces 2 étapes en boucle. Les dés qui ont la même couleur sont peints en un seul groupe.
+Feature("Dice Color", function(F)
+    local RS, RunService, LP, Players, Workspace = F.RS, F.RunService, F.LP, F.Players, F.Workspace
+    local Tab = _G.INVINCIBLE_DiceTabTmp or F.Tabs.Morph
+    _G.INVINCIBLE_DiceTabTmp = nil
+    if not Tab then return end
+    if _G.DICE_TEST then pcall(function() _G.DICE_TEST:Disconnect() end) _G.DICE_TEST = nil end   -- ancien Dice_Peindre (F6 en double)
+
+    local runId = _G.INVINCIBLE_RunId
+    local function alive() return _G.INVINCIBLE_RunId == runId end
+
+    local MODES = { "Fixe", "Arc-en-ciel", "Arc-en-ciel étalé", "Vague", "Dégradé", "Alterné", "Pulsation", "Aléatoire", "Police", "Par taille" }
+    local D = {
+        On = false, Gen = 0, Busy = false, Mode = "Arc-en-ciel",
+        A = Color3.fromRGB(0, 255, 80), B = Color3.fromRGB(0, 140, 255), C = Color3.fromRGB(255, 0, 170),
+        Speed = 20, Types = { DiceBig = true, DiceSmall = true },
+        Max = 20,
+        LastTP = setmetatable({}, { __mode = "k" }),
+        Interval = 0.2, Delay = 0, Regrab = true, SkipHeld = true, PauseGrab = true,
+        Restore = false, Normal = Color3.new(1, 1, 1),
+        Dice = {}, NextId = 0, Conn = nil, Info = nil,
+    }
+
+    local function Say(text, kind) pcall(function() Notify("Dice-Color", text, kind or "Info", 3) end) end
+    local function SetInfo(text) if D.Info then pcall(function() D.Info:Set(text) end) end end
+    local function Remote(folder, name)
+        local f = RS:FindFirstChild(folder)
+        return f and f:FindFirstChild(name)
+    end
+    local function MyRoot()
+        local char = LP.Character
+        local root = char and (char:FindFirstChild("realHrp") or char:FindFirstChild("HumanoidRootPart"))
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if root and hum and hum.Health > 0 then return root end
+    end
+    local function ToSet(v)
+        local s = {}
+        if type(v) ~= "table" then if v then s[v] = true end return s end
+        for key, val in pairs(v) do
+            if type(key) == "number" then s[type(val) == "table" and val.Name or val] = true elseif val then s[key] = true end
+        end
+        return s
+    end
+
+    -- ───── liste des dés (1 scan au démarrage, puis seulement les nouveaux) ─────
+    local function AddDie(o)
+        if (o.Name == "DiceBig" or o.Name == "DiceSmall") and o:IsA("Model") and not D.Dice[o] then
+            D.NextId = D.NextId + 1
+            D.Dice[o] = D.NextId
+        end
+    end
+    local function Watch()
+        if D.Conn then return end
+        for _, o in ipairs(Workspace:GetDescendants()) do AddDie(o) end
+        D.Conn = _TrackConn(Workspace.DescendantAdded:Connect(_CB("Dice Color@@added [event]", AddDie)))
+    end
+    local function Unwatch()
+        if D.Conn then D.Conn:Disconnect() D.Conn = nil end
+        table.clear(D.Dice)
+    end
+
+    -- ───── est-ce un de tes dés ? est-il owner par toi ? ─────
+    local function OwnerName(model)
+        local p = model.Parent
+        while p and p ~= Workspace do
+            local n = p.Name:match("^(.+)SpawnedInToys$")
+            if n then return n end
+            if p.Parent and p.Parent.Name == "PlotItems" then
+                local plots = Workspace:FindFirstChild("Plots")
+                local plot = plots and plots:FindFirstChild(p.Name)
+                local sign = plot and plot:FindFirstChild("PlotSign")
+                local owners = sign and sign:FindFirstChild("ThisPlotsOwners")
+                local first
+                for _, v in ipairs(owners and owners:GetChildren() or {}) do
+                    if v:IsA("StringValue") then
+                        if v.Value == LP.Name then return LP.Name end
+                        first = first or v.Value
+                    end
+                end
+                return first
+            end
+            p = p.Parent
+        end
+    end
+    local function OwnedByMe(e)
+        local po = e.Part:FindFirstChild("PartOwner") or e.Die:FindFirstChild("PartOwner", true)
+        return po ~= nil and po.Value == LP.Name
+    end
+
+    -- ───── dés tenus par une ligne de grab (la tienne ou celle d'un autre) ─────
+    local function HeldBy()
+        local held = {}
+        local function add(gp, who)
+            local part = gp and gp:FindFirstChild("GrabPart")
+            local weld = part and part:FindFirstChild("WeldConstraint")
+            local p1 = weld and weld.Part1
+            if not p1 then return end
+            for die in pairs(D.Dice) do
+                if p1:IsDescendantOf(die) then held[die] = who end
+            end
+        end
+        add(Workspace:FindFirstChild("GrabParts"), LP)
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then add(p.Character:FindFirstChild("GrabParts"), p) end
+        end
+        return held
+    end
+
+    -- ───── couleurs ─────
+    local function HSV(h) return Color3.fromHSV(h % 1, 1, 1) end
+    local function ColorFor(e, i, n, t, rootPos)
+        local m, phase = D.Mode, t * D.Speed / 100
+        if m == "Fixe" then return D.A
+        elseif m == "Arc-en-ciel" then return HSV(phase)
+        elseif m == "Arc-en-ciel étalé" then return HSV(phase + (i - 1) / n)
+        elseif m == "Vague" then return HSV(phase - (e.Part.Position - rootPos).Magnitude / 30)
+        elseif m == "Dégradé" then return D.A:Lerp(D.B, (math.sin(phase * 2 * math.pi) + 1) / 2)
+        elseif m == "Alterné" then return ({ D.A, D.B, D.C })[(i - 1 + math.floor(phase * 3)) % 3 + 1]
+        elseif m == "Pulsation" then return Color3.new():Lerp(D.A, 0.25 + 0.75 * (math.sin(phase * 2 * math.pi) + 1) / 2)
+        elseif m == "Aléatoire" then return HSV(math.random())
+        elseif m == "Police" then
+            return (i + math.floor(phase * 5)) % 2 == 0 and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(0, 60, 255)
+        elseif m == "Par taille" then return e.Die.Name == "DiceBig" and D.A or D.B
+        end
+        return D.A
+    end
+    local function Matches(die, color)
+        for _, p in ipairs(die:GetDescendants()) do
+            if p:IsA("BasePart") then
+                local c = p.Color
+                if math.abs(c.R - color.R) + math.abs(c.G - color.G) + math.abs(c.B - color.B) < 0.05 then return true end
+            end
+        end
+        return false
+    end
+    local function SetLine(color)
+        local ev = Remote("DataEvents", "UpdateLineColorsEvent")
+        if ev then pcall(function() ev:FireServer(ColorSequence.new(color)) end) end
+        return ev ~= nil
+    end
+
+    -- ───── un passage de peinture ─────
+    local function Targets()
+        local root = MyRoot()
+        if not root then return {}, nil end
+        local shared = _G.INVINCIBLE_Shared
+        local me = (shared and shared.RealPos and shared.RealPos()) or root.Position
+        local list = {}
+        local held = HeldBy()
+        for die, id in pairs(D.Dice) do
+            if not die:IsDescendantOf(Workspace) then
+                D.Dice[die] = nil
+            elseif D.Types[die.Name] and OwnerName(die) == LP.Name then
+                local part = die:FindFirstChild("SoundPart")
+                local who = held[die]
+                if part and not (D.SkipHeld and who and who ~= LP) then
+                    local dist = (part.Position - me).Magnitude
+                    list[#list + 1] = { Die = die, Part = part, Id = id, Dist = dist, InHand = who == LP }
+                end
+            end
+        end
+        table.sort(list, function(a, b) return a.Dist < b.Dist end)
+        while #list > D.Max do table.remove(list) end
+        table.sort(list, function(a, b) return a.Id < b.Id end)   -- ordre stable : les couleurs ne sautent pas d'un dé à l'autre
+        return list, me
+    end
+
+    local TP_FROM = 30                       -- au-delà, le serveur refuse la prise (limite du jeu : ~31 studs)
+    local TP_COOLDOWN = 1                    -- secondes mini entre deux TP pour le même dé
+    local TP_UNDER = Vector3.new(0, 22, 0)   -- position « triche » sous le dé
+    local function MyPos()
+        local shared, root = _G.INVINCIBLE_Shared, MyRoot()
+        if not root then return nil end
+        return (shared and shared.RealPos and shared.RealPos()) or root.Position
+    end
+    local function Release(e)   -- dé déjà à toi : on relâche avant de reprendre, sinon le serveur peut ignorer la demande
+        local po = e.Part:FindFirstChild("PartOwner")
+        if D.Regrab and not e.InHand and po and po.Value == LP.Name then
+            local drop = Remote("GrabEvents", "DestroyGrabLine")
+            if drop then pcall(function() drop:FireServer(e.Part) end) end
+        end
+    end
+
+    local function Grab(e, color)
+        local sno, me = Remote("GrabEvents", "SetNetworkOwner"), MyPos()
+        if not (sno and me and e.Part.Parent) then return end
+        if (me - e.Part.Position).Magnitude < TP_FROM then
+            Release(e)
+            pcall(function() sno:FireServer(e.Part, CFrame.lookAt(me, e.Part.Position)) end)
+            return
+        end
+        -- COURT TP SERVEUR (même méthode que l'anti-grab de Security) : le serveur te voit sous le dé, rien ne bouge à ton écran
+        local shared = _G.INVINCIBLE_Shared
+        if not (shared and shared.SpoofAcquire) then return end
+        local S = shared.SpoofAcquire(CFrame.new(e.Part.Position - TP_UNDER), 0.6)
+        if not S then return end             -- position « triche » prise par une autre protection : on réessaie au passage suivant
+        D.LastTP[e.Die] = os.clock()
+        pcall(function()
+            local t0, tries = os.clock(), 0
+            Release(e)
+            repeat
+                S.CF = CFrame.new(e.Part.Position - TP_UNDER)
+                local from = (S.CF * CFrame.new(0, 1.593, 0)).Position
+                sno:FireServer(e.Part, CFrame.new(from, e.Part.Position))
+                tries = tries + 1
+                RunService.Heartbeat:Wait()
+            until (tries >= 6 and Matches(e.Die, color)) or os.clock() - t0 > 0.65 or not (e.Part.Parent and D.On and alive())
+        end)
+        pcall(S.Stop)                        -- retour immédiat
+    end
+
+    local function Pass()
+        if D.Busy then return end
+        if D.PauseGrab and Workspace:FindFirstChild("GrabParts") then SetInfo("En pause : tu tiens quelque chose.") return end
+        D.Busy = true
+        local ok, err = pcall(function()
+            local list, me = Targets()
+            local n, t = #list, os.clock()
+            local groups, order, done, owned = {}, {}, 0, 0
+            for i, e in ipairs(list) do
+                e.Color = ColorFor(e, i, n, t, me)
+                local far = (e.Part.Position - me).Magnitude >= TP_FROM
+                local mine = OwnedByMe(e)
+                if mine then owned = owned + 1 end
+                -- près : on vérifie owner + couleur. Loin : TP seulement si la COULEUR est mauvaise (et pas trop souvent)
+                if (mine or far) and Matches(e.Die, e.Color) then
+                    done = done + 1
+                elseif not (far and os.clock() - (D.LastTP[e.Die] or -100) < TP_COOLDOWN) then
+                    local key = e.Color:ToHex()
+                    if not groups[key] then groups[key] = {} order[#order + 1] = key end
+                    table.insert(groups[key], e)
+                end
+            end
+            SetInfo(("Tes dés à portée : %d · owner par toi : %d · déjà à jour : %d"):format(n, owned, done))
+            for _, key in ipairs(order) do
+                if not (alive() and D.On) then break end
+                local g = groups[key]
+                if not SetLine(g[1].Color) then error("UpdateLineColorsEvent introuvable") end
+                if D.Delay > 0 then task.wait(D.Delay) end
+                for _, e in ipairs(g) do Grab(e, e.Color) end
+            end
+        end)
+        D.Busy = false
+        if not ok then SetInfo("Erreur : " .. tostring(err)) end
+    end
+
+    local function Stop()
+        local was = D.On
+        D.On = false
+        D.Gen = D.Gen + 1
+        Unwatch()
+        if was and D.Restore then SetLine(D.Normal) end
+        SetInfo("À l'arrêt.")
+    end
+    local function Start()
+        if D.On then return end
+        D.On = true
+        D.Gen = D.Gen + 1
+        local gen = D.Gen
+        Watch()
+        task.spawn(_CL("Dice Color@@loop [spawn]", function()
+            while D.On and D.Gen == gen and alive() do
+                Pass()
+                task.wait(D.Interval)
+            end
+        end))
+    end
+
+    -- ───── interface ─────
+    local B = Tab:CreateBlock({ Name = "Dice-Color", Side = "Left" })
+    local TB = B:CreateTabbox({ Tabs = { "Couleur", "Cibles", "Réglages" }, Icons = { "palette", "dices", "sliders-horizontal" } })
+    local CT, TT, ST = TB["Couleur"], TB["Cibles"], TB["Réglages"]
+
+    local function Refresh() pcall(function() F.Library:RefreshConditions() end) end
+    local function When(...)
+        local set = {}
+        for _, m in ipairs({ ... }) do set[m] = true end
+        return function() return set[D.Mode] == true end
+    end
+    local function Picker(block, name, key, show, tip)
+        block:CreateColorPicker({ Name = name, Default = D[key], Opacity = false, Flag = "dice.col_" .. key, ShowIf = show, Tooltip = tip,
+            Callback = function(c) if typeof(c) == "Color3" then D[key] = c end end })
+    end
+    local function Toggle(block, name, key, tip, show)
+        block:CreateToggle({ Name = name, Default = D[key], Flag = "dice." .. key, Tooltip = tip, ShowIf = show,
+            Callback = function(v) D[key] = v and true or false Refresh() end })
+    end
+    local function Slider(block, name, key, min, max, step, suffix, tip, show)
+        block:CreateSlider({ Name = name, Min = min, Max = max, Default = D[key], Step = step, Suffix = suffix, Flag = "dice." .. key, Tooltip = tip, ShowIf = show,
+            Callback = function(v) D[key] = tonumber(v) or D[key] end })
+    end
+
+    CT:CreateToggle({ Name = "Dice Color", Default = false, Flag = "dice.on",
+        Tooltip = "ON : repeint les dés en continu avec le mode choisi. Change la couleur de ta ligne pendant la peinture.",
+        Callback = function(v) if v then Start() else Stop() end end })
+    CT:CreateDropdown({ Name = "Color Mode", Icon = "palette", Items = MODES, Default = D.Mode, Flag = "dice.mode",
+        Callback = function(v)
+            if type(v) == "table" then v = v[1] or next(v) end
+            D.Mode = tostring(v or "Fixe")
+            Refresh()
+        end })
+    Picker(CT, "Color A", "A", When("Fixe", "Dégradé", "Alterné", "Pulsation", "Par taille"), "Par taille : gros dés.")
+    Picker(CT, "Color B", "B", When("Dégradé", "Alterné", "Par taille"), "Par taille : petits dés.")
+    Picker(CT, "Color C", "C", When("Alterné"))
+    Slider(CT, "Color Speed", "Speed", 1, 100, 1, " %", "Vitesse des modes animés.",
+        When("Arc-en-ciel", "Arc-en-ciel étalé", "Vague", "Dégradé", "Alterné", "Pulsation", "Police"))
+
+    TT:CreateDropdown({ Name = "Dice Types", Icon = "dices", Items = { "DiceBig", "DiceSmall" }, Multi = true, Search = false,
+        Default = { "DiceBig", "DiceSmall" }, Flag = "dice.types", Callback = function(v) D.Types = ToSet(v) end })
+    Slider(TT, "Max Dice", "Max", 1, 60, 1, "", "Les plus proches d'abord.")
+
+    Slider(ST, "Loop Delay", "Interval", 0.1, 3, 0.1, " s", "Pause entre deux passages.")
+    Slider(ST, "Color Delay", "Delay", 0, 0.6, 0.05, " s", "0 = immédiat. Monte à 0.1 ou plus si les dés prennent une mauvaise couleur (le serveur n'a pas eu le temps de changer ta ligne).")
+    Toggle(ST, "Release Before Repaint", "Regrab", "Relâche un dé déjà à toi juste avant de le reprendre. À tester : coupe-le si ça marche mieux sans.")
+    Toggle(ST, "Skip Held Dice", "SkipHeld", "Ne touche pas aux dés qu'un autre joueur est en train de tenir.")
+    Toggle(ST, "Pause While Grabbing", "PauseGrab", "Aucune peinture tant que tu tiens quelque chose.")
+    Toggle(ST, "Restore Line On Stop", "Restore", "Remet « My Line Color » quand tu coupes Dice Color.")
+    Picker(ST, "My Line Color", "Normal", nil, "Ta couleur habituelle (le script ne peut pas la lire tout seul).")
+
+    local A = Tab:CreateBlock({ Name = "Dice Actions", Side = "Right" })
+    A:CreateButton({ Name = "Restore My Line", DoubleClick = false, Cooldown = 0.5,
+        Callback = function() SetLine(D.Normal) end })
+
+    local spawning = false
+    local function Spawn(name)
+        local root = MyRoot()
+        local remote = Remote("MenuToys", "SpawnToyRemoteFunction")
+        if spawning or not (root and remote) then return end
+        local can = LP:FindFirstChild("CanSpawnToy")
+        if can and can.Value == false then Say("Le jeu n'autorise pas encore un nouveau toy.", "Warning") return end
+        spawning = true
+        task.spawn(function()
+            pcall(function() remote:InvokeServer(name, root.CFrame * CFrame.new(0, 2, -8), Vector3.zero) end)
+            spawning = false
+        end)
+    end
+    A:CreateButton({ Name = "Spawn Big Dice", DoubleClick = false, Cooldown = 0.5, Callback = function() Spawn("DiceBig") end })
+    A:CreateButton({ Name = "Spawn Small Dice", DoubleClick = false, Cooldown = 0.5, Callback = function() Spawn("DiceSmall") end })
+    D.Info = A:CreateLabel({ Text = "À l'arrêt." })
+
+    OnCleanup(function() Stop() end)
 end)
 
 -- ───── 3.1b  AUTO-SAVE DE TOUS LES RÉGLAGES ───────────────────────────────────
